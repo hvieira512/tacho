@@ -2,6 +2,7 @@ package io.github.hvieira512.tacho.detector;
 
 import io.github.hvieira512.tacho.domain.Detector;
 import io.github.hvieira512.tacho.domain.Detector.Detection;
+import io.github.hvieira512.tacho.events.BoardEvent;
 import io.github.hvieira512.tacho.events.BoardSnapshot;
 import io.github.hvieira512.tacho.events.BoardState;
 import io.github.hvieira512.tacho.events.JobEvent;
@@ -25,14 +26,17 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Snapshots in, job events out: reads {@code board.snapshots}, asks {@link Detector} what happened, remembers each
- * board in a state store and writes {@code job.events} keyed by job. A snapshot it can't use goes to the dead-letter
- * topic, so one bad message never stops the others.
+ * Snapshots in, events out: reads {@code board.snapshots}, asks {@link Detector} what happened, remembers each board
+ * in a state store, and writes {@code job.events} keyed by job, {@code board.events} keyed by board, and the board's
+ * latest status to the compacted {@code board.status}, all in the same transaction. A snapshot it can't use goes to
+ * the dead-letter topic, so one bad message never stops the others.
  */
 public final class DetectorTopology {
 
     static final String SNAPSHOTS = "board.snapshots";
     static final String EVENTS = "job.events";
+    static final String BOARD_EVENTS = "board.events";
+    static final String BOARD_STATUS = "board.status";
     static final String DEAD_LETTERS = "dlq.board.snapshots";
     static final String STATES = "board-state";
     static final String ERROR_HEADER = "tacho.error";
@@ -50,9 +54,10 @@ public final class DetectorTopology {
 
         KStream<String, byte[]> detected = builder.stream(SNAPSHOTS, Consumed.with(Serdes.String(), Serdes.ByteArray()))
                 .process(Detect::new, Named.as("detect"), STATES);
-        // Both sinks hang off the same processor, which forwards each record to one of them by name.
-        detected.to(EVENTS, Produced.with(Serdes.String(), Serdes.ByteArray()).withName(EVENTS));
-        detected.to(DEAD_LETTERS, Produced.with(Serdes.String(), Serdes.ByteArray()).withName(DEAD_LETTERS));
+        // Every sink hangs off the same processor, which forwards each record to one of them by name.
+        for (String topic : new String[] {EVENTS, BOARD_EVENTS, BOARD_STATUS, DEAD_LETTERS}) {
+            detected.to(topic, Produced.with(Serdes.String(), Serdes.ByteArray()).withName(topic));
+        }
         return detected;
     }
 
@@ -102,6 +107,11 @@ public final class DetectorTopology {
             for (JobEvent event : detection.events()) {
                 context.forward(new Record<>(event.jobId(), MAPPER.writeValueAsBytes(event), record.timestamp()), EVENTS);
             }
+            for (BoardEvent event : detection.boardEvents()) {
+                context.forward(new Record<>(event.boardId(), MAPPER.writeValueAsBytes(event), record.timestamp()), BOARD_EVENTS);
+            }
+            // After every check, changed or not: the topic is compacted, so only the newest per board is kept.
+            context.forward(new Record<>(state.boardId(), MAPPER.writeValueAsBytes(detection.status()), record.timestamp()), BOARD_STATUS);
         }
 
         private void deadLetter(Record<String, byte[]> record, String reason) {

@@ -51,6 +51,8 @@ class DetectorApplicationTest {
             admin.createTopics(List.of(
                     new NewTopic(DetectorTopology.SNAPSHOTS, 1, (short) 1),
                     new NewTopic(DetectorTopology.EVENTS, 1, (short) 1),
+                    new NewTopic(DetectorTopology.BOARD_EVENTS, 1, (short) 1),
+                    new NewTopic(DetectorTopology.BOARD_STATUS, 1, (short) 1),
                     new NewTopic(DetectorTopology.DEAD_LETTERS, 1, (short) 1))).all().get();
         }
     }

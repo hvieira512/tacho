@@ -3,6 +3,5 @@
 web/
 .env
 .git
-.claude
 .github
 docs

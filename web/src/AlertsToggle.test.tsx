@@ -1,0 +1,85 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, expect, test, vi } from 'vitest'
+import AlertsToggle from './AlertsToggle'
+
+const SUBSCRIPTION = {
+  endpoint: 'https://push.example.com/abc',
+  expirationTime: null,
+  keys: { p256dh: 'B' + 'A'.repeat(86), auth: 'A'.repeat(22) },
+}
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.unstubAllEnvs()
+  // jsdom has neither; a test that adds them takes them away again.
+  Reflect.deleteProperty(navigator, 'serviceWorker')
+  Reflect.deleteProperty(window, 'PushManager')
+})
+
+// A phone with the installed app: a service worker whose push manager has `existing` as its subscription.
+function installedApp(existing: object | null) {
+  const subscription = { toJSON: () => SUBSCRIPTION }
+  const pushManager = {
+    getSubscription: vi.fn().mockResolvedValue(existing && subscription),
+    subscribe: vi.fn().mockResolvedValue(subscription),
+  }
+  Object.defineProperty(navigator, 'serviceWorker', {
+    configurable: true,
+    value: { getRegistration: vi.fn().mockResolvedValue({ pushManager }) },
+  })
+  Object.defineProperty(window, 'PushManager', { configurable: true, value: class {} })
+  vi.stubEnv('VAPID_PUBLIC_KEY', 'the-public-key')
+  const fetch = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetch)
+  return { pushManager, fetch }
+}
+
+test('subscribes with the server key and saves the subscription', async () => {
+  const { pushManager, fetch } = installedApp(null)
+  vi.stubGlobal('Notification', { requestPermission: vi.fn().mockResolvedValue('granted') })
+  render(<AlertsToggle />)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Turn on alerts on this phone' }))
+
+  expect(await screen.findByText('Alerts are on for this phone.')).toBeTruthy()
+  expect(pushManager.subscribe).toHaveBeenCalledWith({ userVisibleOnly: true, applicationServerKey: 'the-public-key' })
+  expect(fetch).toHaveBeenCalledWith('/api/push-subscription', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(SUBSCRIPTION),
+  })
+})
+
+test('sends an existing subscription again and says alerts are on', async () => {
+  const { fetch } = installedApp({})
+  render(<AlertsToggle />)
+
+  expect(await screen.findByText('Alerts are on for this phone.')).toBeTruthy()
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+test('says so when notifications are blocked', async () => {
+  const { pushManager } = installedApp(null)
+  vi.stubGlobal('Notification', { requestPermission: vi.fn().mockResolvedValue('denied') })
+  render(<AlertsToggle />)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Turn on alerts on this phone' }))
+
+  expect((await screen.findByRole('alert')).textContent).toContain('Notifications are blocked')
+  expect(pushManager.subscribe).not.toHaveBeenCalled()
+})
+
+test('explains that alerts need the installed app', async () => {
+  vi.stubEnv('VAPID_PUBLIC_KEY', 'the-public-key')
+  render(<AlertsToggle />)
+
+  expect(await screen.findByText('Alerts work only in the installed app.')).toBeTruthy()
+})
+
+test('explains that alerts need the key at build time', async () => {
+  vi.stubEnv('VAPID_PUBLIC_KEY', '')
+  render(<AlertsToggle />)
+
+  expect(await screen.findByText('Alerts need VAPID_PUBLIC_KEY in .env when the app is built.')).toBeTruthy()
+})

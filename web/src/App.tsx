@@ -1,4 +1,5 @@
 import { type Ref, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import AlertsToggle from './AlertsToggle'
 import type { components } from './api'
 
 type Job = components['schemas']['Job']
@@ -86,6 +87,7 @@ function JobList() {
 
   return (
     <main>
+      <AlertsToggle />
       <h1>Open jobs</h1>
       <label>
         <input

@@ -14,7 +14,8 @@
     "test": "vitest run",
     "lint": "oxlint",
     "gen:api": "openapi-typescript ../openapi.yaml -o src/api.d.ts",
-    "check:api": "openapi-typescript ../openapi.yaml -o src/api.d.ts --check"
+    "check:api": "openapi-typescript ../openapi.yaml -o src/api.d.ts --check",
+    "vapid-keys": "node scripts/vapid-keys.mjs"
   },
   "dependencies": {
     "react": "19.3.1",

@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "job.discovered, version 1",
+  "description": "A job was already on a board when Tacho first checked it, so nobody knows when it was really posted. Same envelope as job.posted; readers never alert on it. Unknown properties are allowed so fields can be added without breaking old readers.",
+  "type": "object",
+  "required": ["eventId", "type", "jobId", "boardId", "companyId", "snapshotId", "version", "detectedAt", "facts", "schema"],
+  "properties": {
+    "eventId": { "type": "string", "minLength": 1, "description": "Hash of the event's content, so a resent event has the same id." },
+    "type": { "const": "job.discovered" },
+    "jobId": { "type": "string", "minLength": 1 },
+    "boardId": { "type": "string", "minLength": 1 },
+    "companyId": { "type": "string", "minLength": 1 },
+    "snapshotId": { "type": "string", "minLength": 1 },
+    "version": { "type": "integer", "minimum": 1 },
+    "detectedAt": { "type": "string", "format": "date-time", "description": "When the poller fetched the snapshot." },
+    "sourceDate": { "$ref": "job.facts.v1.json#/$defs/sourceDate" },
+    "facts": { "$ref": "job.facts.v1.json" },
+    "schema": { "const": 1 }
+  }
+}

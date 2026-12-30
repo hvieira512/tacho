@@ -36,7 +36,9 @@ class ContractTest {
     /** Each contract: the schema file name (without .json), which is also the prefix of its samples, and its record. */
     private static final Map<String, Class<?>> CONTRACTS = Map.of(
             "board.snapshot.v1", BoardSnapshot.class,
-            "job.posted.v1", JobPosted.class);
+            "board.state.v1", BoardState.class,
+            "job.posted.v1", JobPosted.class,
+            "job.discovered.v1", JobDiscovered.class);
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     // The validator fetches nothing by default; let it read local files (the schemas $ref each other), never the network.

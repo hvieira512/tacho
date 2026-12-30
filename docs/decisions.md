@@ -50,6 +50,91 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 
 **Rejected.** Validating every message against its JSON Schema at runtime: slower, and the records already enforce what the code relies on.
 
+## 2026-12-30: Full snapshots carry the company
+
+**Decision.** `board.snapshot.v1` gains an optional `companyId` on full snapshots. The poller fills it from its board list; the detector copies it into each event and sends a full snapshot without it to the dead-letter topic.
+
+**Why.** Every job event names its company, and only `ref.board` knows which company a board belongs to. The poller already reads that table, so the snapshot is the natural place: the detector stays a pure function of what it reads from Kafka. The field is optional only because version 1 was already published and the rule is to add optional fields only.
+
+**Rejected.** The detector looking companies up in PostgreSQL: a database connection, a role and a second source of truth for a program that otherwise only speaks Kafka. Deriving it from the board id: `teamtailor:criticaltechworks` belongs to `critical-techworks`, so the two don't always match.
+
+## 2026-12-30: The detector remembers every job id a board ever had
+
+**Decision.** The detector's state per board (`board.state.v1`) is the sorted list of every job id seen on it, plus `baselined`: whether a complete snapshot has been seen. A job that vanishes stays in the list. Until the board is baselined, new ids are `job.discovered`, not `job.posted`.
+
+**Why.** Milestone 1 only posts and discovers. Keeping vanished jobs means one that disappears for a check and comes back is not posted a second time; milestone 2 turns that case into `job.reopened` and adds what it needs for closing (last seen, facts) to the state then.
+
+`baselined` exists because a first check can be incomplete (a page failed). The jobs it missed were already on the board; without the flag they would show up on the next complete check as a burst of `job.posted` alerts for old jobs.
+
+**Rejected.** Storing each job's facts now: nothing reads them until changes are detected in milestone 2.
+
+## 2026-12-30: An "unchanged" marker for a board never seen is a dead letter
+
+**Decision.** If the first snapshot the detector ever gets for a board is an "unchanged" marker, it goes to `dlq.board.snapshots` instead of being treated as an empty board.
+
+**Why.** The marker says "same as before", and there is no before. Treating it as an empty board would make every job on the next full snapshot look newly posted, and alert for all of them. The poller sends a full snapshot at least daily and after every restart, so the board catches up on its own.
+
+## 2026-12-30: Event ids hash a length-prefixed list of the event's content
+
+**Decision.** `eventId` is `sha256:` plus the SHA-256 (hex) of job id, type, snapshot id, site date and each fact, each written as `length:value;`. Built in `domain` with the JDK only.
+
+**Why.** The same event computed twice, after a retry or a replay, gets the same id, so readers can drop repeats. Length prefixes mean no title or link, whatever characters it holds, can make two different events hash the same text. Hashing JSON would need Jackson in `domain`, and JSON key order is not something to bet ids on.
+
+## 2026-12-30: `job.events` carries two event types from milestone 1
+
+**Decision.** `job.posted` and `job.discovered` share `job.events`, as the domain doc says. They share a sealed `JobEvent` interface in `events`, used for writing. Reading the topic by `type` is left to its first reader, the projector.
+
+**Why.** This updates the earlier entry that said each topic carries one kind of message until milestone 2: `job.discovered` arrives with the detector. The detector only writes events, so dispatching on `type` when reading belongs with the code that reads.
+
+## 2026-12-30: The detector's topology works on bytes and reads JSON itself
+
+**Decision.** The Kafka Streams topology reads and writes raw bytes, and the processor turns them into records with Jackson. A snapshot that can't be read, whose key isn't its `boardId`, or that the rule rejects, is forwarded unchanged to `dlq.board.snapshots` with the reason in a `tacho.error` header. A stored board state that can't be read is not the snapshot's fault: it throws and stops the detector.
+
+**Why.** Catching in the processor covers every kind of bad snapshot, keeps the original bytes for the dead letter, and needs no custom serde or exception handler. Both sinks hang off the one processor, which picks one by name. The key must match because it picks the partition, and so the store that holds the board; a mismatch would split one board's memory in two. A broken state is our bug, and dead-lettering every snapshot of that board would hide it.
+
+**Rejected.** A `DeserializationExceptionHandler`: it catches only unreadable bytes, not snapshots the rule rejects, so a second dead-letter path would still be needed.
+
+## 2026-12-30: Topics are made by one job; the detector only reads and writes them
+
+**Decision.** `board.snapshots`, `job.events` and `dlq.board.snapshots` are created by the `topics` job in Docker Compose (PR 4), and broker auto-creation is off. The detector creates none of them and has no `NewTopic` beans. `dlq.board.snapshots` takes 8 MB messages, like the snapshots it holds, and keeps them 30 days. Only Kafka Streams' own internal topics (the state changelog) are made by the detector, with the settings in its code.
+
+**Why.** One place says how every topic is partitioned and kept, so a typo in a topic name fails loudly instead of creating a stray topic with default settings.
+
+## 2026-12-30: Exactly-once on one broker, and readers use `read_committed`
+
+**Decision.** The detector runs with `processing.guarantee=exactly_once_v2`. On the single milestone 1 broker, that needs `transaction.state.log.replication.factor=1` and `transaction.state.log.min.isr=1` (set by PR 4's compose file), or transactions never start. Every reader of `job.events` uses `isolation.level=read_committed`.
+
+**Why.** Exactly-once only holds end to end if readers skip events from transactions that were aborted; with the default `read_uncommitted`, a crash mid-transaction could still show a reader events that officially never happened.
+
+## 2026-12-30: The web app pins TypeScript 5.9.3, not 7
+
+**Decision.** `web/` uses TypeScript 5.9.3.
+
+**Why.** `openapi-typescript` 7.13.0, which generates the page's types from `openapi.yaml`, declares the peer dependency `typescript ^5.x` and uses the TypeScript JavaScript API that TypeScript 7 dropped.
+
+**Rejected.** TypeScript 7 now: the type generation would break. Revisit when `openapi-typescript` supports TypeScript 7.
+
+## 2026-12-30: OkHttp for the HTTP client
+
+**Decision.** `PoliteHttpClient` in `readers` is built on OkHttp (`okhttp-jvm` 5.5.1). Its `Dns` hook returns only addresses that pass the private-address check, and OkHttp connects only to what that hook returns. Address literals skip the hook in OkHttp, so the client checks those itself; system proxies are turned off because a proxy would resolve the host out of reach of the check.
+
+**Why.** A guard against requests to internal addresses (SSRF) is only real if the address checked is the address used. Checking a name and then letting the library resolve it again leaves a gap a changing DNS answer can slip through. OkHttp's hook closes it in a few lines.
+
+**Rejected.** The JDK `HttpClient`: it has no hook for name resolution, so pinning the checked address means fighting it (custom sockets or rewriting URLs to IPs, which breaks TLS name checks).
+
+## 2026-12-30: How the readers behave at the edges
+
+**Decision.**
+- *Incomplete* means the board answered with its feed, but not a list we can trust to be whole (`meta.total` disagreeing, a job without an id, title or web link). It carries the jobs that could be read, which may post and change jobs but never close one, as the domain doc says. *Failed* means no usable answer: refused, unreachable, an error status, or a 200 that isn't the feed (an HTML page, other JSON), since nothing in it can be trusted.
+- The last ETag is kept in memory, per board, and only after a complete read, so a 304 always means "same as a list we trusted". After a restart the first read is a full one.
+- A host's `Retry-After` is honoured by refusing calls to that host until then, not by sleeping a thread; the poller tries again on its next round. Only the short gap between calls is slept.
+- robots.txt: a 4xx allows everything; a 5xx or no answer fails the read and isn't cached (RFC 9309).
+- The description fingerprint is `sha256:` plus the hex hash, matching the samples in `schemas/`. Link targets count towards it, so a changed apply link shows up; tags, tracking parameters (`utm_*`, `gh_src`, `gclid`, `fbclid`) and spacing don't.
+
+**Why.** Each keeps "no jobs" apart from "couldn't tell", and keeps Tacho a polite guest without blocking threads for minutes.
+
+**Rejected.** Sleeping through `Retry-After` (could hold a thread for an hour); storing ETags in the database (YAGNI: a full read after a restart is wanted anyway).
+
 ## 2026-12-30: The projector keeps its Kafka position in PostgreSQL
 
 **Decision.** The projector saves the next offset of each partition in `read.consumer_offset`, in the same database transaction as the rows it writes. On start it seeks every partition to the saved offset (0 if none). Kafka keeps no position for it: no consumer group, `enable.auto.commit=false`, and `auto.offset.reset=none` so a saved position that no longer exists fails loudly instead of jumping ahead.

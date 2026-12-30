@@ -14,6 +14,7 @@
       "title": "full",
       "required": ["complete", "jobs"],
       "properties": {
+        "companyId": { "type": "string", "minLength": 1, "description": "The company the board belongs to, from the poller's board list. Optional only because it was added after version 1 was published; the detector rejects a full snapshot without it." },
         "complete": { "type": "boolean", "description": "Every page fetched and every item read. Only complete snapshots can close jobs." },
         "jobs": { "type": "array", "items": { "$ref": "#/$defs/job" } }
       }

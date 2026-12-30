@@ -15,6 +15,8 @@ create table me.push_subscription (
 create table me.alert_pending (
     event_id        text primary key,
     job_id          text not null,
+    -- Muting is checked again when sending, so a company muted while its alert waits never alerts.
+    company_id      text not null,
     title           text not null,
     reasons         text[] not null,
     profile_version int not null,
@@ -49,7 +51,7 @@ grant select on read.job, read.job_event, read.consumer_offset to tacho_alerts;
 grant select on me.profile to tacho_alerts;
 grant select, insert, delete on me.alert_pending to tacho_alerts;
 grant select, insert on me.alert_sent to tacho_alerts;
-grant select, insert, update, delete on me.alert_offset to tacho_alerts;
+grant select, insert, update on me.alert_offset to tacho_alerts;
 grant select, delete on me.push_subscription to tacho_alerts;
 
 -- The API saves the subscription a browser sends; saving the same endpoint again replaces its keys.

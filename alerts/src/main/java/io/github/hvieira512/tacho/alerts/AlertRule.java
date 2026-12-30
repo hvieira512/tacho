@@ -23,8 +23,12 @@ final class AlertRule {
 
     private AlertRule() {}
 
-    /** A job's current facts, as {@code read.job} has them. */
-    record Job(String companyId, String title, List<String> locations, WorkMode workMode) {}
+    /**
+     * A job's current facts, as {@code read.job} has them.
+     *
+     * @param open false when the projector has already applied a later close: the job is gone, so not worth a push
+     */
+    record Job(String companyId, String title, List<String> locations, WorkMode workMode, boolean open) {}
 
     /**
      * Whether the event is news for Hugo, whoever the job is. Discovered jobs were there before Tacho looked; a
@@ -42,9 +46,9 @@ final class AlertRule {
         };
     }
 
-    /** Why the job is worth a push, or empty when it isn't: it doesn't match, or its company is muted. */
+    /** Why the job is worth a push, or empty when it isn't: it closed since, doesn't match, or its company is muted. */
     static Optional<List<String>> reasons(Job job, AlertProfile profile) {
-        if (profile.mutedCompanyIds().contains(job.companyId())) {
+        if (!job.open() || profile.mutedCompanyIds().contains(job.companyId())) {
             return Optional.empty();
         }
         Matching.Match match = Matching.match(job.title(), job.locations(), job.workMode(), profile.filters());

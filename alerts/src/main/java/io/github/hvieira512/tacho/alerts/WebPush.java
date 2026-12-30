@@ -24,8 +24,6 @@ class WebPush {
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Duration TIMEOUT = Duration.ofSeconds(10);
 
-    enum Outcome { ACCEPTED, GONE, FAILED }
-
     /** One row of {@code me.push_subscription}. */
     record Subscription(String endpoint, String p256dh, String auth) {}
 
@@ -49,8 +47,8 @@ class WebPush {
         this.subject = subject;
     }
 
-    /** ACCEPTED on a 2xx; GONE on 404 or 410, when the browser has dropped the subscription; FAILED otherwise. */
-    Outcome send(Subscription to, Batch.Push push) throws IOException, InterruptedException {
+    /** The push service's HTTP status: 201 when it took the push, 404 or 410 when the subscription is gone. */
+    int send(Subscription to, Batch.Push push) throws IOException, InterruptedException {
         var keys = new PushSubscription.Keys();
         keys.setP256dh(to.p256dh());
         keys.setAuth(to.auth());
@@ -69,9 +67,6 @@ class WebPush {
                 .toRequestBuilder()
                 .timeout(TIMEOUT)
                 .build();
-        int status = http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
-        if (status >= 200 && status < 300) return Outcome.ACCEPTED;
-        if (status == 404 || status == 410) return Outcome.GONE;
-        return Outcome.FAILED;
+        return http.send(request, HttpResponse.BodyHandlers.discarding()).statusCode();
     }
 }

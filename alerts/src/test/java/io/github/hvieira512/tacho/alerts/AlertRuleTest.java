@@ -67,23 +67,30 @@ class AlertRuleTest {
 
     @Test
     void a_matching_job_alerts_with_the_reasons_it_matches() {
-        var job = new AlertRule.Job("sofico", "Backend Engineer", List.of("Porto"), WorkMode.HYBRID);
+        var job = new AlertRule.Job("sofico", "Backend Engineer", List.of("Porto"), WorkMode.HYBRID, true);
 
         assertEquals(Optional.of(List.of("title has \"engineer\"", "in Porto")), AlertRule.reasons(job, PROFILE));
     }
 
     @Test
     void a_job_that_does_not_match_never_alerts() {
-        var job = new AlertRule.Job("sofico", "Office Manager", List.of("Porto"), WorkMode.HYBRID);
+        var job = new AlertRule.Job("sofico", "Office Manager", List.of("Porto"), WorkMode.HYBRID, true);
 
         assertEquals(Optional.empty(), AlertRule.reasons(job, PROFILE));
     }
 
     @Test
     void a_muted_company_never_alerts_even_when_its_job_matches() {
-        var job = new AlertRule.Job("sofico", "Backend Engineer", List.of("Porto"), WorkMode.HYBRID);
+        var job = new AlertRule.Job("sofico", "Backend Engineer", List.of("Porto"), WorkMode.HYBRID, true);
 
         assertEquals(Optional.empty(), AlertRule.reasons(job, profile(Set.of("sofico"))));
+    }
+
+    @Test
+    void a_job_closed_since_the_event_never_alerts() {
+        var job = new AlertRule.Job("sofico", "Backend Engineer", List.of("Porto"), WorkMode.HYBRID, false);
+
+        assertEquals(Optional.empty(), AlertRule.reasons(job, PROFILE));
     }
 
     private static JobChanged changed(Map<String, JobChanged.Change> changes) {

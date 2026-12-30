@@ -78,6 +78,6 @@ class BatchTest {
     }
 
     private static Batch.Pending pending(String eventId, String jobId, String title, String createdAt) {
-        return new Batch.Pending(eventId, jobId, title, Instant.parse(createdAt));
+        return new Batch.Pending(eventId, jobId, "sofico", title, Instant.parse(createdAt));
     }
 }

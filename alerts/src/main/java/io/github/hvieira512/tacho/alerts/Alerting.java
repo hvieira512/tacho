@@ -52,21 +52,21 @@ public class Alerting {
     }
 
     private void hold(JobEvent event) {
-        AlertRule.Job job = db.sql("select company_id, title, locations, work_mode from read.job where job_id = ?")
+        AlertRule.Job job = db.sql("select company_id, title, locations, work_mode, status from read.job where job_id = ?")
                 .param(event.jobId())
                 .query((rs, row) -> new AlertRule.Job(rs.getString("company_id"), rs.getString("title"),
                         List.of((String[]) rs.getArray("locations").getArray()),
-                        WorkMode.fromWireName(rs.getString("work_mode"))))
+                        WorkMode.fromWireName(rs.getString("work_mode")), "open".equals(rs.getString("status"))))
                 .optional()
                 // The projector has passed this event, so the job must be there.
                 .orElseThrow(() -> new IllegalStateException("job " + event.jobId() + " is not in read.job"));
         AlertProfile profile = AlertProfile.load(db);
         AlertRule.reasons(job, profile).ifPresent(reasons -> db.sql("""
-                        insert into me.alert_pending (event_id, job_id, title, reasons, profile_version, created_at)
-                        select ?, ?, ?, ?, ?, ?
+                        insert into me.alert_pending (event_id, job_id, company_id, title, reasons, profile_version, created_at)
+                        select ?, ?, ?, ?, ?, ?, ?
                         where not exists (select 1 from me.alert_sent where event_id = ?)
                         on conflict (event_id) do nothing""")
-                .params(event.eventId(), event.jobId(), job.title(), reasons.toArray(String[]::new),
+                .params(event.eventId(), event.jobId(), job.companyId(), job.title(), reasons.toArray(String[]::new),
                         profile.version(), Timestamp.from(clock.instant()), event.eventId())
                 .update());
     }

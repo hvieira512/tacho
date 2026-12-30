@@ -62,11 +62,19 @@ class Sender {
     private Optional<Batch.Push> recordDue() {
         Instant now = clock.instant();
         // The consumer may add rows meanwhile; only the ones read here are moved, the others wait for the next round.
-        List<Batch.Pending> pending = db.sql("select event_id, job_id, title, created_at from me.alert_pending")
+        List<Batch.Pending> held = db.sql("select event_id, job_id, company_id, title, created_at from me.alert_pending")
                 .query((rs, row) -> new Batch.Pending(rs.getString("event_id"), rs.getString("job_id"),
-                        rs.getString("title"), rs.getTimestamp("created_at").toInstant()))
+                        rs.getString("company_id"), rs.getString("title"), rs.getTimestamp("created_at").toInstant()))
                 .list();
-        if (!Batch.due(pending, now, AlertProfile.load(db))) {
+        AlertProfile profile = AlertProfile.load(db);
+        // A company muted while its alert waited never alerts: dropped, not recorded as sent.
+        String[] muted = held.stream().filter(p -> profile.mutedCompanyIds().contains(p.companyId()))
+                .map(Batch.Pending::eventId).toArray(String[]::new);
+        if (muted.length > 0) {
+            db.sql("delete from me.alert_pending where event_id = any(?)").param(muted).update();
+        }
+        List<Batch.Pending> pending = held.stream().filter(p -> !profile.mutedCompanyIds().contains(p.companyId())).toList();
+        if (!Batch.due(pending, now, profile)) {
             return Optional.empty();
         }
         String[] eventIds = pending.stream().map(Batch.Pending::eventId).toArray(String[]::new);
@@ -85,14 +93,16 @@ class Sender {
 
     private void send(WebPush.Subscription subscription, Batch.Push push) throws InterruptedException {
         try {
-            switch (webPush.send(subscription, push)) {
-                case ACCEPTED -> log.info("Pushed \"{}\" to {}", push.title(), host(subscription));
-                case GONE -> {
-                    // The browser dropped this subscription; the phone subscribes again from Settings.
-                    db.sql("delete from me.push_subscription where endpoint = ?").param(subscription.endpoint()).update();
-                    log.warn("Push subscription at {} is gone; deleted it", host(subscription));
-                }
-                case FAILED -> log.error("Push to {} was refused; \"{}\" is lost", host(subscription), push.title());
+            int status = webPush.send(subscription, push);
+            if (status >= 200 && status < 300) {
+                log.info("Pushed \"{}\" to {}", push.title(), host(subscription));
+            } else if (status == 404 || status == 410) {
+                // The browser dropped this subscription; the phone turns alerts on again to get a new one.
+                db.sql("delete from me.push_subscription where endpoint = ?").param(subscription.endpoint()).update();
+                log.warn("Push subscription at {} is gone ({}); deleted it", host(subscription), status);
+            } else {
+                // 403 is usually a subscription made with other VAPID keys; 429 and 5xx, the push service's trouble.
+                log.error("Push to {} answered {}; \"{}\" is lost", host(subscription), status, push.title());
             }
         } catch (IOException e) {
             log.error("Push to {} failed; \"{}\" is lost", host(subscription), push.title(), e);

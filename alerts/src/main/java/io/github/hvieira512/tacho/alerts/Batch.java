@@ -16,7 +16,7 @@ final class Batch {
     private Batch() {}
 
     /** One row of {@code me.alert_pending}. */
-    record Pending(String eventId, String jobId, String title, Instant createdAt) {}
+    record Pending(String eventId, String jobId, String companyId, String title, Instant createdAt) {}
 
     /** What the service worker shows: {@code {title, body, url}}, url being where a tap opens Tacho. */
     record Push(String title, String body, String url) {}
@@ -46,7 +46,8 @@ final class Batch {
 
     /**
      * One push for all of them: a single job opens its page; several are counted, by job, with the newest one's title,
-     * and open Tacho's front page.
+     * and open Tacho's front page. "Newest" is the one handled last, which is close to, but not exactly, the order
+     * the jobs were detected in across partitions.
      */
     static Push push(List<Pending> pending) {
         Pending newest = pending.stream()

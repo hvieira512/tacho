@@ -37,4 +37,11 @@ class RobotsTxtTest {
     void anEmptyDisallowAllowsEverything() {
         assertTrue(RobotsTxt.parse("User-agent: *\nDisallow:\n").allows("/anything"));
     }
+
+    @Test
+    void aByteOrderMarkAndAVersionInTheAgentAreIgnored() {
+        RobotsTxt robots = RobotsTxt.parse("\uFEFFUser-agent: TACHO/0.1\nDisallow: /private\n");
+
+        assertFalse(robots.allows("/private"));
+    }
 }

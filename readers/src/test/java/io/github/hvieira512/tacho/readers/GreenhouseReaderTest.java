@@ -38,6 +38,7 @@ class GreenhouseReaderTest {
     private final List<RecordedRequest> feedRequests = new CopyOnWriteArrayList<>();
     private final TestClock clock = new TestClock(Instant.parse("2026-12-30T10:00:00Z"));
     private volatile String robotsTxt = "User-agent: *\nDisallow: /embed/\n";
+    private volatile int robotsCode = 200;
     private GreenhouseReader reader;
 
     @BeforeEach
@@ -46,7 +47,7 @@ class GreenhouseReaderTest {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
                 if (request.getUrl().encodedPath().equals("/robots.txt")) {
-                    return new MockResponse.Builder().body(robotsTxt).build();
+                    return new MockResponse.Builder().code(robotsCode).body(robotsTxt).build();
                 }
                 feedRequests.add(request);
                 return feedResponses.removeFirst();
@@ -226,6 +227,18 @@ class GreenhouseReaderTest {
 
         assertTrue(failed.reason().contains("robots.txt"), failed.reason());
         assertEquals(0, feedRequests.size());
+    }
+
+    @Test
+    void aRobotsTxtAnswering429BlocksTheReadAndIsNotKept() {
+        robotsCode = 429;
+
+        assertInstanceOf(Outcome.Failed.class, reader.read("complyadvantage"));
+        assertEquals(0, feedRequests.size());
+
+        robotsCode = 200;
+        feedResponses.add(json(recording()));
+        assertInstanceOf(Outcome.Complete.class, reader.read("complyadvantage"));
     }
 
     private static MockResponse json(String body) {

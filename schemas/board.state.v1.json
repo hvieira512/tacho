@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "board.state, version 1",
+  "description": "What the detector remembers about one board between snapshots. Stored in a Kafka Streams state store, whose changelog topic outlives any one version of the detector, so it is a contract like any message. Unknown properties are allowed so fields can be added without breaking old readers.",
+  "type": "object",
+  "required": ["boardId", "jobIds"],
+  "properties": {
+    "boardId": { "type": "string", "minLength": 1 },
+    "jobIds": {
+      "type": "array",
+      "description": "Every job id ever seen on this board, sorted. A job that vanishes stays here, so it is never posted twice.",
+      "items": { "type": "string", "minLength": 1 },
+      "uniqueItems": true
+    }
+  }
+}

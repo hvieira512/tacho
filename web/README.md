@@ -1,12 +1,12 @@
 # Tacho web
 
-Two views, both described in [`../openapi.yaml`](../openapi.yaml): the list of open jobs from `GET /api/jobs` (only those matching the profile, `?match=true`, unless "Show all" is ticked), and one job with its timeline from `GET /api/jobs/{jobId}`, opened at `#/jobs/<encoded id>`.
+Five views, all reading the API described in [`../openapi.yaml`](../openapi.yaml), picked by the address with no router: the list of open jobs from `GET /api/jobs` (only those matching the profile, `?match=true`, unless "Show all" is ticked) at `#/`; one job with its timeline from `GET /api/jobs/{jobId}` at `#/jobs/<encoded id>`; Today (`#/today`), what happened to matching jobs since the last visit, which it then marks seen; Companies (`#/companies`), with a mute switch each; and Settings (`#/settings`), the profile's filters, quiet hours and merge window. The app opens on Today. A bar at the bottom links the four screens.
 
 Needs Node 22.22.2 or newer; developed on Node 26.
 
 ```sh
 npm ci
-npm run dev:fixture   # no API needed: answers from fixtures/jobs.json and fixtures/job-details.json
+npm run dev:fixture   # no API needed: the job list and job pages answer from fixtures/ (Today, Companies and Settings need the API)
 npm run dev           # against the API: /api is proxied to http://127.0.0.1:8080
 ```
 
@@ -34,4 +34,4 @@ The installed app opens on its own, without the browser bar. With the laptop unr
 
 ## Alerts on the phone
 
-The installed app can receive a push when a matching job appears. Once, on the laptop: `npm run vapid-keys >> ../.env`, which adds `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to the repository's `.env` (never committed). The alerts program signs pushes with the pair; the web app reads only the public half, at build time, so rebuild (`npm run serve`) after adding it. Then, in the installed app, tap **Turn on alerts on this phone** at the top of the list and allow notifications. With new keys, the app drops the phone's old subscription on its next open and offers the button again.
+The installed app can receive a push when a matching job appears. Once, on the laptop: `npm run vapid-keys >> ../.env`, which adds `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to the repository's `.env` (never committed). The alerts program signs pushes with the pair; the web app reads only the public half, at build time, so rebuild (`npm run serve`) after adding it. Then, in the installed app, open Settings, tap **Turn on alerts on this phone** under "Alerts on this phone" and allow notifications. With new keys, the app drops the phone's old subscription on its next open and offers the button again.

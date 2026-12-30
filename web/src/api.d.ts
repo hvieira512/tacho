@@ -73,6 +73,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/today": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** What happened to matching jobs since the last visit */
+        get: operations["getToday"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/today/seen": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move the last visit forward to what the client showed */
+        post: operations["markTodaySeen"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/companies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The watchlist, with open and matching job counts */
+        get: operations["listCompanies"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -90,6 +141,40 @@ export interface components {
                 /** @description The browser's 16-byte auth secret, base64url without padding. */
                 auth: string;
             };
+        };
+        Today: {
+            /**
+             * Format: date-time
+             * @description The last visit this list starts after; null before the first visit.
+             */
+            since: string | null;
+            /**
+             * Format: date-time
+             * @description When the newest event Tacho had at this read was recorded, matching or not, or `since` if there is none. Send it to /api/today/seen once the list was shown, so an event arriving meanwhile shows next time.
+             */
+            until: string | null;
+            entries: components["schemas"]["TodayEntry"][];
+        };
+        TodayEntry: {
+            /** @enum {string} */
+            type: "job.posted" | "job.changed" | "job.closed" | "job.reopened";
+            /**
+             * Format: date-time
+             * @description When Tacho detected it.
+             */
+            at: string;
+            /** @description Short human text, e.g. "title changed" or "closed: vanished". */
+            summary: string;
+        } & components["schemas"]["JobFacts"];
+        Company: {
+            /** @example sofico */
+            id: string;
+            name: string;
+            openCount: number;
+            /** @description Open jobs that match the profile's filters; muting doesn't change it. */
+            matchingCount: number;
+            /** @description Whether the profile's mutedCompanyIds has this company. Change it with PUT /api/profile. */
+            muted: boolean;
         };
         /** @description The API ignores fields it doesn't know in a PUT; it never returns any. */
         Profile: {
@@ -324,6 +409,81 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+        };
+    };
+    getToday: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Posted, changed, closed and reopened events of jobs that match the profile now, recorded after `since` and up to `until`, newest detected first, at most 100. Discovered jobs never show here. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Today"];
+                };
+            };
+        };
+    };
+    markTodaySeen: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /**
+                     * Format: date-time
+                     * @description The `until` of the Today the client showed. The last visit never moves back, and never past the newest event Tacho has.
+                     */
+                    until: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Saved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body has no valid `until`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    listCompanies: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every company Tacho watches, by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Company"][];
+                };
             };
         };
     };

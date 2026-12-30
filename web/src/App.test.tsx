@@ -9,6 +9,11 @@ beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn())
 })
 
+// These tests are about the job list and the job page, so they start on the list's address.
+beforeEach(() => {
+  window.location.hash = '#/'
+})
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
@@ -83,7 +88,8 @@ test('shows a job and its timeline when the address names it', async () => {
   render(<App />)
 
   const heading = await screen.findByRole('heading', { name: 'Senior Data Engineer (fake job)' })
-  expect(document.activeElement).toBe(heading)
+  // The focus comes from an effect after the render that shows the heading, so it may land a moment later.
+  await waitFor(() => expect(document.activeElement).toBe(heading))
   expect(fetch.mock.calls[0][0]).toBe('/api/jobs/example%3Aexample-co%3A4')
   expect(screen.getByText(/Closed/).textContent).toContain('15/12/2026')
   expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([

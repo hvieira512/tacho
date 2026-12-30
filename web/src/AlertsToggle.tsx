@@ -37,7 +37,7 @@ async function registration() {
   return navigator.serviceWorker.getRegistration()
 }
 
-// "Turn on alerts on this phone". Lives on the job list until the Settings screen hosts it.
+// "Turn on alerts on this phone", in Settings.
 export default function AlertsToggle() {
   const [state, setState] = useState<State>({ status: 'checking' })
 

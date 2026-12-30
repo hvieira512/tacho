@@ -93,6 +93,56 @@ paths:
           description: Saved. Saving the same endpoint again replaces its keys.
         "400":
           description: The body is not a valid push subscription.
+  /api/today:
+    get:
+      operationId: getToday
+      summary: What happened to matching jobs since the last visit
+      responses:
+        "200":
+          description: >-
+            Posted, changed, closed and reopened events of jobs that match the profile now, recorded after `since` and
+            up to `until`, newest detected first, at most 100. Discovered jobs never show here.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Today"
+  /api/today/seen:
+    post:
+      operationId: markTodaySeen
+      summary: Move the last visit forward to what the client showed
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [until]
+              properties:
+                until:
+                  type: string
+                  format: date-time
+                  description: >-
+                    The `until` of the Today the client showed. The last visit never moves back, and never past the
+                    newest event Tacho has.
+      responses:
+        "204":
+          description: Saved.
+        "400":
+          description: The body has no valid `until`.
+  /api/companies:
+    get:
+      operationId: listCompanies
+      summary: The watchlist, with open and matching job counts
+      responses:
+        "200":
+          description: Every company Tacho watches, by name.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Company"
 components:
   schemas:
     PushSubscription:
@@ -120,6 +170,62 @@ components:
               type: string
               pattern: "^[A-Za-z0-9_-]{22}$"
               description: The browser's 16-byte auth secret, base64url without padding.
+    Today:
+      type: object
+      additionalProperties: false
+      required: [since, until, entries]
+      properties:
+        since:
+          type: [string, "null"]
+          format: date-time
+          description: The last visit this list starts after; null before the first visit.
+        until:
+          type: [string, "null"]
+          format: date-time
+          description: >-
+            When the newest event Tacho had at this read was recorded, matching or not, or `since` if there is none.
+            Send it to /api/today/seen once the list was shown, so an event arriving meanwhile shows next time.
+        entries:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/TodayEntry"
+    TodayEntry:
+      allOf:
+        - $ref: "#/components/schemas/JobFacts"
+      required: [type, at, summary]
+      properties:
+        type:
+          type: string
+          enum: [job.posted, job.changed, job.closed, job.reopened]
+        at:
+          type: string
+          format: date-time
+          description: When Tacho detected it.
+        summary:
+          type: string
+          description: 'Short human text, e.g. "title changed" or "closed: vanished".'
+      unevaluatedProperties: false
+    Company:
+      type: object
+      additionalProperties: false
+      required: [id, name, openCount, matchingCount, muted]
+      properties:
+        id:
+          type: string
+          examples: [sofico]
+        name:
+          type: string
+        openCount:
+          type: integer
+          minimum: 0
+        matchingCount:
+          type: integer
+          minimum: 0
+          description: Open jobs that match the profile's filters; muting doesn't change it.
+        muted:
+          type: boolean
+          description: Whether the profile's mutedCompanyIds has this company. Change it with PUT /api/profile.
     Profile:
       type: object
       additionalProperties: false

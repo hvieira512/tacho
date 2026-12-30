@@ -27,6 +27,7 @@ services:
       FLYWAY_PLACEHOLDERS_PROJECTOR_PASSWORD: ${PROJECTOR_DB_PASSWORD:?set PROJECTOR_DB_PASSWORD in .env}
       FLYWAY_PLACEHOLDERS_POLLER_PASSWORD: ${POLLER_DB_PASSWORD:?set POLLER_DB_PASSWORD in .env}
       FLYWAY_PLACEHOLDERS_API_PASSWORD: ${API_DB_PASSWORD:?set API_DB_PASSWORD in .env}
+      FLYWAY_PLACEHOLDERS_ALERTS_PASSWORD: ${ALERTS_DB_PASSWORD:?set ALERTS_DB_PASSWORD in .env}
     volumes:
       - ./db/migration:/db/migration:ro
     depends_on:
@@ -136,6 +137,19 @@ services:
       SERVER_ADDRESS: 0.0.0.0
     ports:
       - "127.0.0.1:8080:8080"
+    depends_on: *ready
+
+  alerts:
+    profiles: [app]
+    build: { context: ., args: { APP: alerts } }
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: tacho_alerts
+      SPRING_DATASOURCE_PASSWORD: ${ALERTS_DB_PASSWORD}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+      # Generated with `cd web && npm run vapid-keys >> ../.env`; the program refuses to start without them.
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY}
     depends_on: *ready
 
 volumes:

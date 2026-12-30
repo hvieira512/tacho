@@ -1,5 +1,5 @@
-# One image recipe for every Java program; APP picks which: poller, detector, projector or api.
-# docker compose --profile app build builds all four.
+# One image recipe for every Java program; APP picks which: poller, detector, projector, api or alerts.
+# docker compose --profile app build builds all five.
 
 FROM eclipse-temurin:21.0.13_9-jdk-noble AS build
 ARG APP

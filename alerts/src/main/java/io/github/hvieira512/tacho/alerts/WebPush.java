@@ -39,6 +39,10 @@ class WebPush {
      * @param subject how the push service can reach whoever runs this sender: a mailto: or https: address
      */
     WebPush(String publicKey, String privateKey, String subject) {
+        if (publicKey.isBlank() || privateKey.isBlank()) {
+            throw new IllegalStateException(
+                    "Set VAPID_PUBLIC_KEY and VAPID_PRIVATE_KEY: cd web && npm run vapid-keys >> ../.env");
+        }
         this.keys = VAPIDKeyPairs.of(
                 PrivateKeySources.ofPKCS8Bytes(Base64.getUrlDecoder().decode(privateKey)),
                 PublicKeySources.ofUncompressedBytes(Base64.getUrlDecoder().decode(publicKey)));

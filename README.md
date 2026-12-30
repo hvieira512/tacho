@@ -16,6 +16,19 @@ Copy `.env.example` to `.env` first; every command below reads it.
 
 To run one program from the laptop instead, against `docker compose up`: `./mvnw -pl poller -am package -DskipTests && set -a && . ./.env && set +a && java -jar poller/target/poller-0.1.0-SNAPSHOT-exec.jar`.
 
+## Rebuilding the read model from events
+
+The read tables (`read.job`, `read.job_event`) are disposable: everything in them comes from `job.events`. To check that, the projector can replay every event into the `rebuild` schema and compare it row by row with `read`. With `docker compose --profile app up` running:
+
+```sh
+docker compose --profile app stop projector    # so live and rebuild have read the same events
+docker compose --profile app run --rm projector rebuild
+echo $?                                         # 0: they match; 1: the log lists every row found on one side only
+docker compose --profile app start projector
+```
+
+It logs the row count of each table when they match. The live tables are never touched; rerunning it empties `rebuild` first.
+
 ## The end-to-end test
 
-`./mvnw -Pe2e verify -pl e2e -am -Dtest=EndToEndTest -Dsurefire.failIfNoSpecifiedTests=false` starts Kafka and PostgreSQL in containers and all four programs in one JVM, adds a job to a fake Greenhouse board and prints how long it took to reach `GET /api/jobs`. It is left out of the plain `./mvnw verify`.
+`./mvnw -Pe2e verify -pl e2e -am -Dtest=EndToEndTest -Dsurefire.failIfNoSpecifiedTests=false` starts Kafka and PostgreSQL in containers and all four programs in one JVM, adds a job to a fake Greenhouse board and prints how long it took to reach `GET /api/jobs`. It also drives a job through posted, changed, closed and reopened, rebuilds the read model from events and asserts it matches the live tables. It is left out of the plain `./mvnw verify`.

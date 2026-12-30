@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "board.snapshot, version 1",
+  "description": "What one fetch of one board returned: either the full job list, or a marker saying nothing changed since an earlier snapshot. Unknown properties are allowed so fields can be added without breaking old readers.",
+  "type": "object",
+  "required": ["snapshotId", "boardId", "takenAt"],
+  "properties": {
+    "snapshotId": { "type": "string", "minLength": 1, "description": "A random id per fetch, never a timestamp." },
+    "boardId": { "type": "string", "minLength": 1 },
+    "takenAt": { "type": "string", "format": "date-time" }
+  },
+  "oneOf": [
+    {
+      "title": "full",
+      "required": ["complete", "jobs"],
+      "properties": {
+        "complete": { "type": "boolean", "description": "Every page fetched and every item read. Only complete snapshots can close jobs." },
+        "jobs": { "type": "array", "items": { "$ref": "#/$defs/job" } }
+      }
+    },
+    {
+      "title": "unchanged",
+      "required": ["sameAs"],
+      "properties": {
+        "sameAs": { "type": "string", "minLength": 1, "description": "The snapshotId of the earlier snapshot this one matches." }
+      }
+    }
+  ],
+  "$defs": {
+    "job": {
+      "type": "object",
+      "required": ["facts"],
+      "properties": {
+        "sourceDate": { "$ref": "job.facts.v1.json#/$defs/sourceDate" },
+        "facts": { "$ref": "job.facts.v1.json" }
+      }
+    }
+  }
+}

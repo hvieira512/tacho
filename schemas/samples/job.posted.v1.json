@@ -1,0 +1,20 @@
+{
+  "eventId": "sha256:5d1f0c9a7e3b42c8",
+  "type": "job.posted",
+  "jobId": "greenhouse:riskified:4253389005",
+  "boardId": "greenhouse:riskified",
+  "companyId": "riskified",
+  "snapshotId": "8f3a2c1e-6b4d-4e5f-9a7b-1c2d3e4f5a6b",
+  "version": 1,
+  "detectedAt": "2026-12-30T09:40:00Z",
+  "sourceDate": "2026-12-29T16:05:00Z",
+  "facts": {
+    "siteJobId": "4253389005",
+    "title": "Backend Engineer",
+    "url": "https://job-boards.greenhouse.io/riskified/jobs/4253389005",
+    "locations": ["Lisbon, Portugal"],
+    "workMode": "hybrid",
+    "descriptionFingerprint": "sha256:9b2e7d41c0a3f685"
+  },
+  "schema": 1
+}

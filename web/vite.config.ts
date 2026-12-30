@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import react from '@vitejs/plugin-react'
-import { defineConfig, type Plugin } from 'vite'
+import type { Plugin } from 'vite'
+import { defineConfig } from 'vitest/config'
 
 // Until the API exists, `npm run dev:fixture` answers /api/jobs from a file.
 // A few lines of dev-server middleware are enough for one GET; a mock library
@@ -24,4 +25,5 @@ export default defineConfig({
   server: useFixture
     ? {}
     : { proxy: { '/api': 'http://localhost:8080' } },
+  test: { environment: 'jsdom' },
 })

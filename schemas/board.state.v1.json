@@ -12,6 +12,22 @@
       "description": "Every job id ever seen on this board, sorted. A job that vanishes stays here, so it is never posted twice.",
       "items": { "type": "string", "minLength": 1 },
       "uniqueItems": true
+    },
+    "jobs": {
+      "type": "object",
+      "description": "Job id to what the detector last wrote about that job: the version of its latest event and its facts as of that event, so the next snapshot can be compared with them. Every key is also in jobIds. Missing in states written before facts were kept; a job id without an entry takes the facts of the next snapshot that lists it as its baseline, and that comparison gives no event.",
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "$ref": "#/$defs/knownJob" }
+    }
+  },
+  "$defs": {
+    "knownJob": {
+      "type": "object",
+      "required": ["version", "facts"],
+      "properties": {
+        "version": { "type": "integer", "minimum": 1, "description": "The version of the job's latest event. Only goes up." },
+        "facts": { "$ref": "job.facts.v1.json" }
+      }
     }
   }
 }

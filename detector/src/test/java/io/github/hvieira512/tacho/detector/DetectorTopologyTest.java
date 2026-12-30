@@ -95,6 +95,26 @@ class DetectorTopologyTest {
     }
 
     @Test
+    void a_changed_title_on_a_later_snapshot_is_written_as_job_changed() throws IOException {
+        snapshots.pipeInput(BOARD, sample("board.snapshot.v1.full.json"));
+        events.readRecordsToList();
+
+        ObjectNode renamed = (ObjectNode) MAPPER.readTree(sample("board.snapshot.v1.full.json"));
+        renamed.put("snapshotId", "a1b2c3d4-0000-4000-8000-000000000003");
+        ((ObjectNode) renamed.get("jobs").get(0).get("facts")).put("title", "Senior Backend Engineer");
+        snapshots.pipeInput(BOARD, MAPPER.writeValueAsBytes(renamed));
+
+        TestRecord<String, byte[]> changed = events.readRecord();
+        assertEquals("greenhouse:riskified:4253389005", changed.key());
+        JsonNode event = MAPPER.readTree(changed.value());
+        assertEquals("job.changed", event.get("type").asString());
+        assertEquals(2, event.get("version").asInt());
+        assertEquals("Senior Backend Engineer", event.get("changes").get("title").get("after").asString());
+        assertEquals("feed", event.get("changes").get("title").get("source").asString());
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
     void an_unreadable_snapshot_goes_to_the_dead_letter_topic_and_the_next_one_is_still_read() throws IOException {
         byte[] garbage = "<html>not a snapshot</html>".getBytes(StandardCharsets.UTF_8);
 

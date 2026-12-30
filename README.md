@@ -13,6 +13,7 @@ Copy `.env.example` to `.env` first; every command below reads it.
 - `docker compose up` runs only the infrastructure: PostgreSQL, the migrations, Kafka and its topics.
 - `docker compose --profile app up --build` runs the whole of milestone 1 on top: poller, detector, projector and the API on http://127.0.0.1:8080. The poller reads the real boards, ten minutes after it starts and every ten minutes after that. Run one stack only: two pollers would read every board twice as often.
 - The web app runs outside Docker: `cd web && npm ci && npm run dev`, which proxies `/api` to the API (see `web/README.md`).
+- On the phone, Tacho is installed from the laptop over USB: `cd web && npm run serve`, then `adb reverse tcp:5173 tcp:5173` (see `web/README.md`).
 
 To run one program from the laptop instead, against `docker compose up`: `./mvnw -pl poller -am package -DskipTests && set -a && . ./.env && set +a && java -jar poller/target/poller-0.1.0-SNAPSHOT-exec.jar`.
 

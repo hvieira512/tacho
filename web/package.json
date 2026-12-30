@@ -10,6 +10,7 @@
     "dev": "vite",
     "dev:fixture": "USE_FIXTURE=1 vite",
     "build": "tsc -b && vite build",
+    "serve": "npm run build && vite preview",
     "test": "vitest run",
     "lint": "oxlint",
     "gen:api": "openapi-typescript ../openapi.yaml -o src/api.d.ts",

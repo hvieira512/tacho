@@ -78,3 +78,51 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 **Why.** Each keeps "no jobs" apart from "couldn't tell", and keeps Tacho a polite guest without blocking threads for minutes.
 
 **Rejected.** Sleeping through `Retry-After` (could hold a thread for an hour); storing ETags in the database (YAGNI: a full read after a restart is wanted anyway).
+
+## 2026-12-30: Kafka runs as one KRaft node; topics come from a one-shot job
+
+**Decision.** Docker Compose runs `apache/kafka:4.4.0` as a single node that is both broker and controller (KRaft, no ZooKeeper), listening only on 127.0.0.1. Automatic topic creation is off. A one-shot `topics` container creates every topic with `kafka-topics.sh --create --if-not-exists`, the way `migrate` creates tables:
+
+| Topic | Key | Partitions | Kept | Max message |
+|---|---|---|---|---|
+| `board.snapshots` | board id | 6 | 90 days | 8 MB |
+| `job.events` | job id | 6 | forever | 8 MB |
+| `dlq.board.snapshots` | board id | 1 | 30 days | 8 MB |
+
+All use zstd. The transaction and offsets topics have a replication factor of 1, which a single node needs for the detector's exactly-once.
+
+**Why.** A topic created by a typo is a silent bug: the program writes into a topic nobody reads. One job that owns every topic is the single place to read their settings. The dead-letter topic is looked at by hand, so one partition is enough.
+
+**Rejected.** Each program declaring its own topics (settings scattered, and the first program to start wins); the Bitnami image (no longer published freely). `--if-not-exists` never changes a topic that exists, so a later settings change is done by hand with `kafka-configs.sh` and logged here.
+
+## 2026-12-30: The poller reads `ref.board` with `JdbcClient`, as its own read-only role
+
+**Decision.** The poller loads the active boards with one SQL query through Spring's `JdbcClient`, mapped straight into a record. It connects as `tacho_poller`, created by `V3__poller_role.sql`, which may only read `ref`. The password reaches the migration as the Flyway placeholder `poller_password`, from `POLLER_DB_PASSWORD` in `.env`.
+
+**Why.** One read-only query doesn't need entities, a session or dirty checking. A role that can only read `ref` means a bug in the poller can't touch anything else.
+
+**Rejected.** JPA here (the projector is where entities earn their keep); connecting as the owner role (far more power than needed). The password is set only when the migration first runs: changing it later is an `ALTER ROLE` by hand.
+
+## 2026-12-30: How the poller decides between a full snapshot and an unchanged marker
+
+**Decision.**
+- It remembers, in memory, the last complete full snapshot it actually got onto Kafka for each board: its id, time and jobs.
+- A complete read sends an unchanged marker pointing at that snapshot when the job list is equal to it and it is less than 24 hours old; otherwise a full snapshot. After a restart memory is empty, so the first one is always full.
+- A 304 counts as "same as the last complete read": a marker while that is fresh, and the remembered list sent again in full once it is a day old.
+- An incomplete read sends a full snapshot with `complete: false` and is never what a marker points to.
+- A failed read sends nothing and is logged.
+- A snapshot counts as sent only once Kafka acknowledges it, so a marker never points at a snapshot that didn't arrive.
+- "Same content" compares the lists of job records directly; records compare by value, so no hash is needed.
+- Boards are read one at a time, every 10 minutes counted from the end of the last round, plus up to a minute of random jitter.
+
+**Why.** The detector needs a full list at least daily and after restarts to trust its picture; in between, a marker saves sending the same few hundred jobs six times an hour.
+
+**Rejected.** A SHA-256 of the serialised list (more code for the same answer, since the list is kept anyway); storing the last snapshot in the database (YAGNI: a full one after a restart is wanted anyway). Known gap: the reader keeps its ETag even when our send fails, so a board can answer 304 before anything was sent; the poller then sends nothing until the board changes or the poller restarts. Closing it needs a small change to the reader.
+
+## 2026-12-30: The producer is idempotent, waits for all replicas, and compresses with zstd
+
+**Decision.** `KafkaTemplate` with Spring Boot's auto-configuration, set in `application.yaml`: `acks=all`, `enable.idempotence=true`, `compression-type=zstd`, `max.request.size` 8 MB. The value is the snapshot as JSON, written with Jackson like every other message; the key is the board id.
+
+**Why.** Keying by board puts every snapshot of a board on one partition, in order, which the detector relies on. Idempotence stops a retried send from writing a duplicate; `acks=all` means a send only succeeds once it can't be lost by one broker failing. A board's JSON compresses well.
+
+**Rejected.** A plain `KafkaProducer` (more wiring for nothing); Spring Kafka's JSON serializer (the events module's records already round-trip through a plain `JsonMapper`).

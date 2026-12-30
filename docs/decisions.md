@@ -408,3 +408,13 @@ A 404 or 410 from the push service means the browser dropped the subscription: t
 **Rejected.** PEM files for the keys (multi-line values in `.env`, and the browser needs the raw public key anyway). A `GET` endpoint serving the public key (one more endpoint for a value that is fixed at build time).
 
 **Not applied from review: `${VAPID_PUBLIC_KEY:?…}` in compose.** Compose checks required variables across the whole file, whatever services or profiles are run, so `docker compose up` for the infrastructure alone, and CI's migrations job (which copies `.env.example`), would fail without VAPID keys. The alerts program fails at start instead, with the command that makes the keys.
+
+## 2026-12-30: The end-to-end test reaches a fake push service through a proxy, not a test-only allow-list
+
+**Decision.** The e2e test runs the alerts program with the other four and saves the phone's subscription through `POST /api/push-subscription`, with a real-looking endpoint, `https://fcm.googleapis.com/fcm/send/e2e-phone`. The test JVM's default `ProxySelector` sends requests for that one host through a `MockWebServer` acting as an HTTPS proxy, which answers the tunnelled request itself with a certificate for `fcm.googleapis.com` made by the JDK's `keytool` and trusted through the default `SSLContext`. Both defaults are set before the alerts program builds its `HttpClient` and put back after. The test makes its own VAPID pair and the phone's P-256 key and auth secret, checks the VAPID signature, and decrypts the push as the phone would. The profile is saved through `PUT /api/profile` with one title keyword no other test's job has, a one-minute merge window and no quiet hours (start equal to end), so the result never depends on the hour the test runs.
+
+**Why.** No production code changes: the API's allow-list (real push services only, https, no port) and the alerts program's HTTP client are the ones that ship. A setting that widened the allow-list for tests would be a way around a security check left in production code; inserting the subscription straight into the database would skip the API.
+
+**Known ceilings.** The proxy and TLS defaults are JVM-wide, so they suit a test JVM only. Every fake board answers with the same jobs, so the matching job is new on each Greenhouse board and the push says "N new matching jobs", which also shows the merge. The one-minute merge window, the smallest above none, makes the test about two minutes longer; the printed time from board change to push includes it.
+
+**Rejected.** A test-only setting to accept other push hosts or ports (see Why). `okhttp-tls` for the certificate: one more dependency for what `keytool` already does.

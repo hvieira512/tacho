@@ -17,6 +17,27 @@ Copy `.env.example` to `.env` first; every command below reads it.
 
 To run one program from the laptop instead, against `docker compose up`: `./mvnw -pl poller -am package -DskipTests && set -a && . ./.env && set +a && java -jar poller/target/poller-0.1.0-SNAPSHOT-exec.jar`.
 
+## Daily use
+
+**Once.** Copy `.env.example` to `.env`, then add a VAPID key pair to it: `cd web && npm ci && npm run vapid-keys >> ../.env`. Keep that pair: new keys mean every phone has to turn alerts on again.
+
+**Every day, on the laptop:**
+
+1. `docker compose --profile app up --build -d`: the infrastructure and all five programs (poller, detector, projector, API, alerts).
+2. `cd web && npm run serve`: the web app on http://127.0.0.1:5173, with `/api` passed to the API.
+3. Plug the phone in (USB debugging on) and run `adb reverse tcp:5173 tcp:5173`. It lasts until the cable comes out or adb restarts; run it again after either.
+
+**Once, on the phone:** open http://localhost:5173 in Chrome, menu → **Add to home screen** → **Install**. In the installed app, open Settings, tap **Turn on alerts on this phone** and allow notifications. Chrome works as it is. Brave needs **Use Google services for push messaging** turned on in its settings first (search its settings for "push messaging"), or the button fails: Android pushes go through Google's push service.
+
+**What Today shows:** the matching jobs that were posted, changed, closed or reopened since the last visit, newest first. Opening it marks them seen. Jobs found on a board's first check aren't news and never show there; the full list of matching jobs is the Jobs screen. A push arrives when matching jobs appear, merged into one per merge window and held through quiet hours (both in Settings).
+
+**When something looks wrong:**
+
+- **A program stopped or is complaining:** `docker compose --profile app ps` shows which ones run; `docker compose logs --tail 100 <program>` says why. No program restarts by itself: fix the cause, then `docker compose --profile app start <program>`.
+- **A board looks stuck or empty:** `docker compose logs poller` shows every board it failed to read, and why. A snapshot the detector couldn't use goes to the dead-letter topic, with the reason in its `tacho.error` header: `docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic dlq.board.snapshots --from-beginning --property print.headers=true --timeout-ms 5000`.
+- **No pushes:** `docker compose logs alerts`. "Waiting for the projector" for minutes means the projector stopped. "No phone has turned alerts on" means the subscription is gone: turn alerts on again in Settings. A 403 usually means the VAPID keys changed after the phone subscribed. `me.alert_sent` lists every alert sent and why it matched.
+- **The list disagrees with the jobs' history:** run the rebuild check below; it names every row that differs.
+
 ## Rebuilding the read model from events
 
 The read tables (`read.job`, `read.job_event`) are disposable: everything in them comes from `job.events`. To check that, the projector can replay every event into the `rebuild` schema and compare it row by row with `read`. Start everything with `docker compose --profile app up --build` first, so the images know the `rebuild` argument and migration V6 has run. Then:
@@ -47,4 +68,4 @@ docker compose --profile app start alerts
 
 ## The end-to-end test
 
-`./mvnw -Pe2e verify -pl e2e -am -Dtest=EndToEndTest -Dsurefire.failIfNoSpecifiedTests=false` starts Kafka and PostgreSQL in containers and the poller, detector, projector and API in one JVM (the alerts program has its own test, `AlertsTest`, until PR 19 adds it here), adds a job to a fake Greenhouse board and prints how long it took to reach `GET /api/jobs`. It also drives a job through posted, changed, closed and reopened, rebuilds the read model from events and asserts it matches the live tables. It is left out of the plain `./mvnw verify`.
+`./mvnw -Pe2e verify -pl e2e -am -Dtest=EndToEndTest -Dsurefire.failIfNoSpecifiedTests=false` starts Kafka and PostgreSQL in containers and the poller, detector, projector, API and alerts program in one JVM, against a fake Greenhouse board and a fake push service. It adds a job to the board and prints how long it took to reach `GET /api/jobs`. It drives a job through posted, changed, closed and reopened, rebuilds the read model from events and asserts it matches the live tables. And with a profile and a phone subscription saved through the API, it adds a matching and a non-matching job and checks that exactly one push arrives, signed with VAPID and decryptable with the phone's keys, and no second one within another merge window; it prints the time from the board change to the push. It is left out of the plain `./mvnw verify`.

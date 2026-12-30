@@ -56,7 +56,7 @@ class ApiContractTest {
         Flyway.configure()
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .locations("filesystem:../db/migration")
-                .placeholders(Map.of("projector_password", "projector-test", "poller_password", "poller-test", "api_password", API_PASSWORD))
+                .placeholders(Map.of("projector_password", "projector-test", "poller_password", "poller-test", "api_password", API_PASSWORD, "alerts_password", "alerts-test"))
                 .load()
                 .migrate();
         // A copy of the seeded profile, put back before each test, since some tests save a new one.

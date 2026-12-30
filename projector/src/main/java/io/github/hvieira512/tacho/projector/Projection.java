@@ -8,6 +8,8 @@ import io.github.hvieira512.tacho.persistence.JobRowRepository;
 import java.time.Instant;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
@@ -17,6 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Service
 public class Projection {
 
+    private static final Logger log = LoggerFactory.getLogger(Projection.class);
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final JobRowRepository jobs;
@@ -48,8 +51,8 @@ public class Projection {
                 project(record, "posted", posted.jobId(), posted.boardId(), posted.companyId(), posted.version(),
                         posted.detectedAt(), posted.sourceDate(), posted.facts());
             }
-            default -> throw new IllegalStateException(
-                    "Unknown event type '%s' at %s. Stopping rather than skip it.".formatted(type, where(record)));
+            // A newer detector may send types this projector doesn't show yet; they don't change read.job today.
+            default -> log.warn("Skipping event of unknown type '{}' at {}", type, where(record));
         }
         offsets.save(new ConsumerOffset(record.topic(), record.partition(), record.offset() + 1));
     }

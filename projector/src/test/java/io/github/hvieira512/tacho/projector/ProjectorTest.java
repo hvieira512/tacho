@@ -150,6 +150,29 @@ class ProjectorTest {
     }
 
     @Test
+    void anUnknownEventTypeIsSkippedAndTheProjectorCarriesOn() throws Exception {
+        try (var producer = producer()) {
+            producer.send(new ProducerRecord<>(topic, jobId("job"), "{\"type\":\"job.renamed\",\"jobId\":\"x\"}")).get();
+        }
+        send(posted("job", 1, "Backend Engineer", null));
+
+        runUntilPast(2);
+
+        assertEquals("Backend Engineer", jobs.findById(jobId("job")).orElseThrow().getTitle());
+    }
+
+    @Test
+    void anUnreadableSiteDateFallsBackToFirstSeen() throws Exception {
+        send(posted("job", 1, "Backend Engineer", "last Tuesday"));
+
+        runUntilPast(1);
+
+        JobRow row = jobs.findById(jobId("job")).orElseThrow();
+        assertEquals(DETECTED, row.getPostedAt());
+        assertEquals("last Tuesday", row.getSourceDate());
+    }
+
+    @Test
     void aVersionGapStopsTheProjectorWithoutApplyingOrSkipping() throws Exception {
         send(posted("job", 2, "Backend Engineer", null));
 
@@ -174,11 +197,15 @@ class ProjectorTest {
                 "snapshot-1", version, DETECTED, sourceDate, facts);
     }
 
-    private void send(JobPosted... events) throws Exception {
-        try (var producer = new KafkaProducer<String, String>(Map.of(
+    private KafkaProducer<String, String> producer() {
+        return new KafkaProducer<>(Map.of(
                 ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers(),
                 ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
-                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class))) {
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class));
+    }
+
+    private void send(JobPosted... events) throws Exception {
+        try (var producer = producer()) {
             for (JobPosted event : events) {
                 producer.send(new ProducerRecord<>(topic, event.jobId(), JSON.writeValueAsString(event))).get();
             }

@@ -415,6 +415,6 @@ A 404 or 410 from the push service means the browser dropped the subscription: t
 
 **Why.** No production code changes: the API's allow-list (real push services only, https, no port) and the alerts program's HTTP client are the ones that ship. A setting that widened the allow-list for tests would be a way around a security check left in production code; inserting the subscription straight into the database would skip the API.
 
-**Known ceilings.** The proxy and TLS defaults are JVM-wide, so they suit a test JVM only. Every fake board answers with the same jobs, so the matching job is new on each Greenhouse board and the push says "N new matching jobs", which also shows the merge. The one-minute merge window, the smallest above none, makes the test about two minutes longer; the printed time from board change to push includes it.
+**Known ceilings.** The proxy and TLS defaults are JVM-wide, so they suit a test JVM only. Every fake board answers with the same jobs, so the test first waits until every Greenhouse board has had its first check; the matching job is then posted on each of them and the push says "N new matching jobs", which also shows the merge. The one-minute merge window, the smallest above none, makes the test about two minutes longer; the printed time from board change to push includes it.
 
 **Rejected.** A test-only setting to accept other push hosts or ports (see Why). `okhttp-tls` for the certificate: one more dependency for what `keytool` already does.

@@ -35,7 +35,7 @@ To run one program from the laptop instead, against `docker compose up`: `./mvnw
 
 - **A program stopped or is complaining:** `docker compose --profile app ps` shows which ones run; `docker compose logs --tail 100 <program>` says why. No program restarts by itself: fix the cause, then `docker compose --profile app start <program>`.
 - **A board looks stuck or empty:** `docker compose logs poller` shows every board it failed to read, and why. A snapshot the detector couldn't use goes to the dead-letter topic, with the reason in its `tacho.error` header: `docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic dlq.board.snapshots --from-beginning --property print.headers=true --timeout-ms 5000`.
-- **No pushes:** `docker compose logs alerts`. "Waiting for the projector" for minutes means the projector stopped. "No phone has turned alerts on" means the subscription is gone: turn alerts on again in Settings. A 403 usually means the VAPID keys changed after the phone subscribed. `me.alert_sent` lists every alert sent and why it matched.
+- **No pushes:** `docker compose logs alerts`. "Still waiting for the projector after N minutes" means the projector stopped. "No phone has turned alerts on" means the subscription is gone: turn alerts on again in Settings. A 403 usually means the VAPID keys changed after the phone subscribed. `me.alert_sent` lists every alert sent and why it matched.
 - **The list disagrees with the jobs' history:** run the rebuild check below; it names every row that differs.
 
 ## Rebuilding the read model from events

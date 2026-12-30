@@ -7,7 +7,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.hvieira512.tacho.alerts.AlertsApplication;
 import io.github.hvieira512.tacho.api.ApiApplication;
-
 import io.github.hvieira512.tacho.detector.DetectorApplication;
 import io.github.hvieira512.tacho.events.CloseReason;
 import io.github.hvieira512.tacho.events.FactSource;
@@ -100,6 +99,9 @@ class EndToEndTest {
     private static final Base64.Encoder B64 = Base64.getUrlEncoder().withoutPadding();
     private static FakePushService pushService;
     private static final KeyPair VAPID = FakePushService.p256();
+    private static final String VAPID_PUBLIC_KEY = B64.encodeToString(FakePushService.uncompressed((ECPublicKey) VAPID.getPublic()));
+    /** Partitions of job.events, as compose's topics job makes them. */
+    private static final int JOB_EVENTS_PARTITIONS = 6;
 
     private static final List<ConfigurableApplicationContext> APPS = new ArrayList<>();
     private static String api;
@@ -175,13 +177,13 @@ class EndToEndTest {
                 "--spring.datasource.username=tacho_alerts",
                 "--spring.datasource.password=alerts-e2e",
                 "--kafka.bootstrap-servers=" + kafka,
-                "--vapid.public-key=" + B64.encodeToString(FakePushService.uncompressed((ECPublicKey) VAPID.getPublic())),
+                "--vapid.public-key=" + VAPID_PUBLIC_KEY,
                 "--vapid.private-key=" + B64.encodeToString(VAPID.getPrivate().getEncoded()),
                 "--tacho.alerts.send-every=PT1S"}), "alerts");
         alerts.setDaemon(true);
         alerts.start();
         // Its first start begins at the newest event of every partition, so it must be running before the poller.
-        awaitCount("select count(*) from me.alert_offset", 6, BOUND);
+        awaitCount("select count(*) from me.alert_offset", JOB_EVENTS_PARTITIONS, BOUND);
         APPS.add(new SpringApplicationBuilder(PollerApplication.class, FakeBoard.class).run(
                 "--spring.main.web-application-type=none",
                 "--spring.main.allow-bean-definition-overriding=true",
@@ -267,7 +269,10 @@ class EndToEndTest {
     void aMatchingJobOnTheBoardEndsAsOnePushOnThePhone() throws Exception {
         long matching = 4000000004L;
         long other = 4000000005L;
-        awaitApi(jobs -> jobs.contains(BOARD + ":4000000001"), Duration.ofSeconds(120));
+        // Every fake board answers with the same list, so the job is new on every Greenhouse board; each must have had
+        // its first check, or there the job would only be discovered, which never alerts.
+        long boards = count("select count(*) from ref.board where system = 'greenhouse' and status = 'active'");
+        awaitCount("select count(*) from read.job where job_id like '%:4000000001'", boards, Duration.ofSeconds(120));
         int before = pushService.requests.size();
 
         long added = System.nanoTime();
@@ -284,9 +289,8 @@ class EndToEndTest {
         assertEquals("/fcm/send/e2e-phone", push.getUrl().encodedPath());
         assertEquals("aes128gcm", push.getHeaders().get("Content-Encoding"));
         assertVapid(push.getHeaders().get("Authorization"));
-        // Every fake board answers with the same list, so the job is new on each Greenhouse board: one push counts them.
-        long boards = count("select count(*) from read.job where job_id like '%:" + matching + "'");
-        assertTrue(boards > 1, "boards: " + boards);
+        // Posted on every board at once: one push counts them.
+        assertEquals(boards, count("select count(*) from read.job_event where type = 'job.posted' and job_id like '%:" + matching + "'"));
         JsonNode payload = JSON.readTree(pushService.decrypt(push.getBody().toByteArray()));
         assertEquals(boards + " new matching jobs", payload.get("title").asString());
         assertEquals("Newest: Kotlin Engineer", payload.get("body").asString());
@@ -303,8 +307,7 @@ class EndToEndTest {
 
     /** VAPID: a JWT for the push service's origin, signed with Tacho's key, followed by that key's public half. */
     private static void assertVapid(String authorization) throws Exception {
-        String publicKey = B64.encodeToString(FakePushService.uncompressed((ECPublicKey) VAPID.getPublic()));
-        assertTrue(authorization.startsWith("vapid t=") && authorization.endsWith(", k=" + publicKey), authorization);
+        assertTrue(authorization.startsWith("vapid t=") && authorization.endsWith(", k=" + VAPID_PUBLIC_KEY), authorization);
         String[] jwt = authorization.substring("vapid t=".length(), authorization.indexOf(',')).split("\\.");
         JsonNode claims = JSON.readTree(Base64.getUrlDecoder().decode(jwt[1]));
         assertEquals("https://" + FakePushService.HOST, claims.get("aud").asString());
@@ -424,7 +427,7 @@ class EndToEndTest {
         try (Admin admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {
             admin.createTopics(List.of(
                     topic("board.snapshots", 6, "7776000000", common),
-                    topic("job.events", 6, "-1", common),
+                    topic("job.events", JOB_EVENTS_PARTITIONS, "-1", common),
                     new NewTopic("board.events", 3, (short) 1).configs(Map.of("retention.ms", "-1", "compression.type", "zstd")),
                     new NewTopic("board.status", 3, (short) 1).configs(Map.of("cleanup.policy", "compact", "compression.type", "zstd")),
                     topic("dlq.board.snapshots", 1, "2592000000", common))).all().get();

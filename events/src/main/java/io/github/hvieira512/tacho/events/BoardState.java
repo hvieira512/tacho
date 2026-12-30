@@ -3,6 +3,7 @@ package io.github.hvieira512.tacho.events;
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -29,7 +30,7 @@ public record BoardState(
         Objects.requireNonNull(boardId, "boardId");
         jobIds = List.copyOf(Objects.requireNonNull(jobIds, "jobIds"));
         jobs = Collections.unmodifiableSortedMap(new TreeMap<>(jobs == null ? Map.of() : jobs));
-        if (!jobIds.containsAll(jobs.keySet())) {
+        if (!new HashSet<>(jobIds).containsAll(jobs.keySet())) {
             throw new IllegalArgumentException("jobs has ids that are not in jobIds");
         }
     }

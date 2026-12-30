@@ -174,6 +174,23 @@ class DetectorTest {
     }
 
     @Test
+    void a_repeated_location_is_not_a_change() {
+        BoardState previous = Detector.firstCheck(full("s1", job("1", "Backend Engineer", List.of("Lisbon"), "sha256:ab"))).state();
+
+        assertEquals(List.of(), Detector.check(previous, full("s2", job("1", "Backend Engineer", List.of("Lisbon", "Lisbon"), "sha256:ab"))).events());
+    }
+
+    @Test
+    void a_known_job_listed_twice_with_different_titles_changes_once_from_the_first() {
+        BoardState previous = Detector.firstCheck(full("s1", job("1", "Backend Engineer"))).state();
+
+        Detection detection = Detector.check(previous, full("s2", job("1", "Senior Backend Engineer"), job("1", "Lead Backend Engineer")));
+
+        assertEquals(1, detection.events().size());
+        assertEquals("Senior Backend Engineer", ((JobChanged) detection.events().getFirst()).changes().get("title").after());
+    }
+
+    @Test
     void a_new_location_is_a_change_with_both_lists() {
         BoardState previous = Detector.firstCheck(full("s1", job("1", "Backend Engineer", List.of("Lisbon"), "sha256:ab"))).state();
 

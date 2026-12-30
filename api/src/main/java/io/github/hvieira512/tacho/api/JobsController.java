@@ -1,5 +1,8 @@
 package io.github.hvieira512.tacho.api;
 
+import io.github.hvieira512.tacho.domain.Matching;
+import io.github.hvieira512.tacho.domain.Matching.Filters;
+import io.github.hvieira512.tacho.events.WorkMode;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -11,6 +14,7 @@ import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 @RestController
@@ -25,9 +29,11 @@ class JobsController {
     // ponytail: the inner join deliberately drops a job with no ref.company row; companies are never deleted, so
     // that would be a bug upstream, not something to show. Every open job in one response (about 200 today);
     // add paging when the list outgrows a page.
+    // ponytail: matching filters in Java after the query, every job against the profile; fine for a few hundred
+    // jobs, and the rule stays in domain instead of being copied into SQL.
     @GetMapping("/api/jobs")
-    List<Job> openJobs() {
-        return db.sql("""
+    List<Job> openJobs(@RequestParam(name = "match", defaultValue = "false") boolean match) {
+        List<Job> open = db.sql("""
                         select j.job_id, j.title, c.name as company_name, j.url, j.locations, j.work_mode, j.posted_at
                         from read.job j
                         join ref.company c on c.id = j.company_id
@@ -36,6 +42,14 @@ class JobsController {
                         """)
                 .query((rs, row) -> job(rs))
                 .list();
+        if (!match) {
+            return open;
+        }
+        Filters filters = ProfileController.current(db).filters();
+        return open.stream()
+                .filter(job -> Matching.match(job.title(), job.locations(), WorkMode.fromWireName(job.workMode()), filters)
+                        .matches())
+                .toList();
     }
 
     /**

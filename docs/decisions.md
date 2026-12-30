@@ -60,9 +60,11 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 
 ## 2026-12-30: The detector remembers every job id a board ever had
 
-**Decision.** The detector's state per board (`board.state.v1`) is the sorted list of every job id seen on it. A job that vanishes stays in the list.
+**Decision.** The detector's state per board (`board.state.v1`) is the sorted list of every job id seen on it, plus `baselined`: whether a complete snapshot has been seen. A job that vanishes stays in the list. Until the board is baselined, new ids are `job.discovered`, not `job.posted`.
 
 **Why.** Milestone 1 only posts and discovers. Keeping vanished jobs means one that disappears for a check and comes back is not posted a second time; milestone 2 turns that case into `job.reopened` and adds what it needs for closing (last seen, facts) to the state then.
+
+`baselined` exists because a first check can be incomplete (a page failed). The jobs it missed were already on the board; without the flag they would show up on the next complete check as a burst of `job.posted` alerts for old jobs.
 
 **Rejected.** Storing each job's facts now: nothing reads them until changes are detected in milestone 2.
 
@@ -86,8 +88,20 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 
 ## 2026-12-30: The detector's topology works on bytes and reads JSON itself
 
-**Decision.** The Kafka Streams topology reads and writes raw bytes, and the processor turns them into records with Jackson inside a `try`. A snapshot that can't be read, or that the rule rejects, is forwarded unchanged to `dlq.board.snapshots` with the reason in a `tacho.error` header.
+**Decision.** The Kafka Streams topology reads and writes raw bytes, and the processor turns them into records with Jackson. A snapshot that can't be read, whose key isn't its `boardId`, or that the rule rejects, is forwarded unchanged to `dlq.board.snapshots` with the reason in a `tacho.error` header. A stored board state that can't be read is not the snapshot's fault: it throws and stops the detector.
 
-**Why.** One `try` around reading and deciding covers both kinds of bad snapshot, keeps the original bytes for the dead letter, and needs no custom serde or exception handler. Both sinks hang off the one processor, which picks one by name.
+**Why.** Catching in the processor covers every kind of bad snapshot, keeps the original bytes for the dead letter, and needs no custom serde or exception handler. Both sinks hang off the one processor, which picks one by name. The key must match because it picks the partition, and so the store that holds the board; a mismatch would split one board's memory in two. A broken state is our bug, and dead-lettering every snapshot of that board would hide it.
 
 **Rejected.** A `DeserializationExceptionHandler`: it catches only unreadable bytes, not snapshots the rule rejects, so a second dead-letter path would still be needed.
+
+## 2026-12-30: Topics are made by one job; the detector only reads and writes them
+
+**Decision.** `board.snapshots`, `job.events` and `dlq.board.snapshots` are created by the `topics` job in Docker Compose (PR 4), and broker auto-creation is off. The detector creates none of them and has no `NewTopic` beans. `dlq.board.snapshots` takes 8 MB messages, like the snapshots it holds, and keeps them 30 days. Only Kafka Streams' own internal topics (the state changelog) are made by the detector, with the settings in its code.
+
+**Why.** One place says how every topic is partitioned and kept, so a typo in a topic name fails loudly instead of creating a stray topic with default settings.
+
+## 2026-12-30: Exactly-once on one broker, and readers use `read_committed`
+
+**Decision.** The detector runs with `processing.guarantee=exactly_once_v2`. On the single milestone 1 broker, that needs `transaction.state.log.replication.factor=1` and `transaction.state.log.min.isr=1` (set by PR 4's compose file), or transactions never start. Every reader of `job.events` uses `isolation.level=read_committed`.
+
+**Why.** Exactly-once only holds end to end if readers skip events from transactions that were aborted; with the default `read_uncommitted`, a crash mid-transaction could still show a reader events that officially never happened.

@@ -132,32 +132,44 @@ class GreenhouseReaderTest {
     }
 
     @Test
-    void anHtmlPageIsIncomplete() {
+    void anHtmlPageFails() {
         feedResponses.add(new MockResponse.Builder()
                 .addHeader("Content-Type", "text/html")
                 .body("<html><body>We'll be right back</body></html>")
                 .build());
 
-        assertInstanceOf(Outcome.Incomplete.class, reader.read("complyadvantage"));
+        assertInstanceOf(Outcome.Failed.class, reader.read("complyadvantage"));
     }
 
     @Test
-    void aListShorterThanMetaTotalIsIncomplete() {
+    void aListShorterThanMetaTotalIsIncompleteAndKeepsTheJobsRead() {
         feedResponses.add(json(recording().replace("\"total\": 3", "\"total\": 5")));
 
         Outcome.Incomplete incomplete =
                 assertInstanceOf(Outcome.Incomplete.class, reader.read("complyadvantage"));
 
         assertTrue(incomplete.reason().contains("meta.total"), incomplete.reason());
+        assertEquals(3, incomplete.jobs().size());
     }
 
     @Test
-    void aJobWithoutAWebLinkIsIncomplete() {
+    void aJobWithoutAWebLinkIsLeftOutAndTheReadIsIncomplete() {
         feedResponses.add(json("""
-                {"jobs": [{"id": 1, "title": "Engineer", "absolute_url": "javascript:alert(1)"}],
-                 "meta": {"total": 1}}"""));
+                {"jobs": [{"id": 1, "title": "Engineer", "absolute_url": "javascript:alert(1)"},
+                          {"id": 2, "title": "Designer", "absolute_url": "https://example.com/2"}],
+                 "meta": {"total": 2}}"""));
 
-        assertInstanceOf(Outcome.Incomplete.class, reader.read("complyadvantage"));
+        Outcome.Incomplete incomplete =
+                assertInstanceOf(Outcome.Incomplete.class, reader.read("complyadvantage"));
+
+        assertEquals(List.of("2"), incomplete.jobs().stream().map(j -> j.facts().siteJobId()).toList());
+    }
+
+    @Test
+    void jsonThatIsNotTheFeedFails() {
+        feedResponses.add(json("{\"error\": \"board not found\"}"));
+
+        assertInstanceOf(Outcome.Failed.class, reader.read("complyadvantage"));
     }
 
     @Test

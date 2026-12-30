@@ -58,7 +58,7 @@ public final class GreenhouseReader implements FeedReader {
             return new Outcome.Failed("HTTP " + response.code() + " from " + url);
         }
         if (response.contentType() == null || !response.contentType().contains("json")) {
-            return new Outcome.Incomplete("expected JSON, got " + response.contentType());
+            return new Outcome.Failed("expected JSON, got " + response.contentType());
         }
         Outcome outcome = parse(response.body());
         if (outcome instanceof Outcome.Complete) {
@@ -76,29 +76,34 @@ public final class GreenhouseReader implements FeedReader {
         try {
             root = JSON.readTree(body);
         } catch (JacksonException e) {
-            return new Outcome.Incomplete("unreadable JSON: " + e.getOriginalMessage());
+            return new Outcome.Failed("unreadable JSON: " + e.getOriginalMessage());
         }
         JsonNode jobs = root.path("jobs");
-        JsonNode total = root.path("meta").path("total");
         if (!jobs.isArray()) {
-            return new Outcome.Incomplete("no jobs array");
-        }
-        if (!total.isIntegralNumber() || total.asLong() != jobs.size()) {
-            return new Outcome.Incomplete("meta.total is " + total + " but " + jobs.size() + " jobs arrived");
+            return new Outcome.Failed("no jobs array");
         }
         List<BoardSnapshot.Job> mapped = new ArrayList<>();
+        int unreadable = 0;
         for (JsonNode job : jobs) {
             String id = job.path("id").isIntegralNumber() ? job.path("id").asString() : null;
             String title = text(job.path("title"));
             String url = text(job.path("absolute_url"));
             // Only http(s) links: the page links out to this, so a javascript: URL must never get through.
             if (id == null || title == null || url == null || HttpUrl.parse(url) == null) {
-                return new Outcome.Incomplete("a job without an id, a title or a web link");
+                unreadable++;
+                continue;
             }
             List<String> locations = locations(text(job.path("location").path("name")));
             mapped.add(new BoardSnapshot.Job(
                     text(job.path("first_published")),
                     new JobFacts(id, title, url, locations, workMode(locations), fingerprint(job))));
+        }
+        JsonNode total = root.path("meta").path("total");
+        if (!total.isIntegralNumber() || total.asLong() != jobs.size()) {
+            return new Outcome.Incomplete(mapped, "meta.total is " + total + " but " + jobs.size() + " jobs arrived");
+        }
+        if (unreadable > 0) {
+            return new Outcome.Incomplete(mapped, unreadable + " jobs without an id, a title or a web link");
         }
         return new Outcome.Complete(mapped);
     }

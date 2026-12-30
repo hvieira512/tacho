@@ -26,10 +26,17 @@ public interface FeedReader {
         /** The board answered that nothing changed since the last complete read. */
         record Unchanged() implements Outcome {}
 
-        /** The board answered, but not with a list we can trust to be whole. */
-        record Incomplete(String reason) implements Outcome {}
+        /**
+         * The board answered with its feed, but not a list we can trust to be whole. The jobs that could be read may
+         * post and change jobs, but never close one.
+         */
+        record Incomplete(List<BoardSnapshot.Job> jobs, String reason) implements Outcome {
+            public Incomplete {
+                jobs = List.copyOf(jobs);
+            }
+        }
 
-        /** No usable answer: refused, unreachable, or an error status. */
+        /** No usable answer: refused, unreachable, an error status, or something that isn't the feed. */
         record Failed(String reason) implements Outcome {}
     }
 }

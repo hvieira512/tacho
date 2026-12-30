@@ -69,7 +69,7 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 ## 2026-12-30: How the readers behave at the edges
 
 **Decision.**
-- *Incomplete* means the board answered but not with a list we can trust to be whole (not JSON, `meta.total` disagreeing, a job without an id, title or web link). *Failed* means no usable answer (refused, unreachable, an error status).
+- *Incomplete* means the board answered with its feed, but not a list we can trust to be whole (`meta.total` disagreeing, a job without an id, title or web link). It carries the jobs that could be read, which may post and change jobs but never close one, as the domain doc says. *Failed* means no usable answer: refused, unreachable, an error status, or a 200 that isn't the feed (an HTML page, other JSON), since nothing in it can be trusted.
 - The last ETag is kept in memory, per board, and only after a complete read, so a 304 always means "same as a list we trusted". After a restart the first read is a full one.
 - A host's `Retry-After` is honoured by refusing calls to that host until then, not by sleeping a thread; the poller tries again on its next round. Only the short gap between calls is slept.
 - robots.txt: a 4xx allows everything; a 5xx or no answer fails the read and isn't cached (RFC 9309).

@@ -14,6 +14,8 @@
         <module>domain</module>
         <module>detector</module>
         <module>readers</module>
+        <module>persistence</module>
+        <module>projector</module>
         <module>poller</module>
     </modules>
 
@@ -67,6 +69,11 @@
                 <groupId>com.tngtech.archunit</groupId>
                 <artifactId>archunit-junit5</artifactId>
                 <version>1.5.1</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.hvieira512.tacho</groupId>
+                <artifactId>persistence</artifactId>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>org.springframework.boot</groupId>

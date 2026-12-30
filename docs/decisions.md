@@ -73,3 +73,11 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 **Why.** The screens sort by one moment per job. The site knows best when it published; Tacho's first sighting is the honest fallback. Lisbon because that is where the user reads the dates.
 
 **Rejected.** Always using `detectedAt`: on a board's first check every old job would look brand new. Stopping on an unreadable date: one odd date from one site would halt the whole read model.
+
+## 2026-12-30: The API reads with one SQL query, not through `persistence`
+
+**Decision.** `GET /api/jobs` is one plain SQL query through Spring's `JdbcClient`: open jobs from `read.job` joined to `ref.company` for the name, newest first. The `api` module doesn't depend on `persistence` or JPA. It connects as `tacho_api`, which may only select from `read.job` and `ref.company`.
+
+**Why.** The answer is a join shaped exactly like the contract, and the API never writes. A JPA entity for `read.job` plus a second for `ref.company` and a mapping between them would be more code to read the same columns. The role makes "the API only reads" a fact the database enforces, not a promise.
+
+**Rejected.** Reusing `JobRow`: it has the company's id, not its name, and would bring JPA into a program that never writes. Paging: about 200 open jobs fit in one response; add it when they don't.

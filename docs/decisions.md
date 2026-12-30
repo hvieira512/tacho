@@ -108,7 +108,7 @@ All use zstd. The transaction and offsets topics have a replication factor of 1,
 **Decision.**
 - It remembers, in memory, the last complete full snapshot it actually got onto Kafka for each board: its id, time and jobs.
 - A complete read sends an unchanged marker pointing at that snapshot when the job list is equal to it and it is less than 24 hours old; otherwise a full snapshot. After a restart memory is empty, so the first one is always full.
-- A 304 counts as "same as the last complete read": a marker while that is fresh, and the remembered list sent again in full once it is a day old.
+- A 304 counts as "same as the last complete read": a marker while that is fresh. When a full one is due instead (first since a restart, or a day old), the poller makes the reader forget the board's ETag and reads it once more straight away, so a 200 brings the jobs. The same forgetting happens when a send to Kafka fails, so the next read isn't a 304 about a list that never arrived.
 - An incomplete read sends a full snapshot with `complete: false` and is never what a marker points to.
 - A failed read sends nothing and is logged.
 - A snapshot counts as sent only once Kafka acknowledges it, so a marker never points at a snapshot that didn't arrive.
@@ -117,7 +117,7 @@ All use zstd. The transaction and offsets topics have a replication factor of 1,
 
 **Why.** The detector needs a full list at least daily and after restarts to trust its picture; in between, a marker saves sending the same few hundred jobs six times an hour.
 
-**Rejected.** A SHA-256 of the serialised list (more code for the same answer, since the list is kept anyway); storing the last snapshot in the database (YAGNI: a full one after a restart is wanted anyway). Known gap: the reader keeps its ETag even when our send fails, so a board can answer 304 before anything was sent; the poller then sends nothing until the board changes or the poller restarts. Closing it needs a small change to the reader.
+**Rejected.** A SHA-256 of the serialised list (more code for the same answer, since the list is kept anyway); storing the last snapshot in the database (YAGNI: a full one after a restart is wanted anyway); resending the remembered list after a day of 304s (it would report a list nobody read that day); waiting a whole round after forgetting the ETag (the full snapshot would be 10 minutes late). The immediate second read goes through the same polite client, a second after the first, and happens at most about once a day per board.
 
 ## 2026-12-30: The producer is idempotent, waits for all replicas, and compresses with zstd
 

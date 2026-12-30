@@ -27,6 +27,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 import javax.crypto.Cipher;
 import javax.crypto.KeyAgreement;
@@ -73,6 +74,7 @@ class AlertsTest {
     private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18.7");
     private static final MockWebServer PUSH_SERVICE = new MockWebServer();
     private static final List<RecordedRequest> PUSHES = new CopyOnWriteArrayList<>();
+    private static final AtomicInteger BUSY_ANSWERS = new AtomicInteger();
 
     private static KeyPair vapid;
     /** The phone's side: its key pair and auth secret, so the test can decrypt what the phone would get. */
@@ -104,7 +106,13 @@ class AlertsTest {
             @Override
             public MockResponse dispatch(RecordedRequest request) {
                 PUSHES.add(request);
-                return new MockResponse.Builder().code(request.getUrl().encodedPath().equals("/gone") ? 410 : 201).build();
+                int code = switch (request.getUrl().encodedPath()) {
+                    case "/gone" -> 410;
+                    // Busy on the first try only.
+                    case "/busy" -> BUSY_ANSWERS.getAndIncrement() == 0 ? 503 : 201;
+                    default -> 201;
+                };
+                return new MockResponse.Builder().code(code).build();
             }
         });
         PUSH_SERVICE.start();
@@ -260,6 +268,23 @@ class AlertsTest {
         await(() -> count("select next_offset from me.alert_offset where partition = " + event.partition()) > event.offset());
         assertEquals(0, count("select count(*) from me.alert_pending where event_id = 'closed-event'"));
         assertEquals(0, count("select count(*) from me.alert_sent where event_id = 'closed-event'"));
+    }
+
+    @Test
+    void a_busy_push_service_is_tried_once_more_and_a_broken_subscription_does_not_stop_the_others() throws Exception {
+        subscribe("/busy");
+        // Stored behind the API's back: not a point on the curve, so encrypting for it throws.
+        owner.update("insert into me.push_subscription (endpoint, p256dh, auth) values (?, ?, ?)",
+                PUSH_SERVICE.url("/broken").toString(), "B" + "A".repeat(86), B64.encodeToString(AUTH));
+        holdAlert("busy-event", BOARD + ":busy");
+
+        // /push once, /busy twice (503, then 201), /broken never reaches the service.
+        await(() -> PUSHES.size() == 3);
+        Thread.sleep(500);
+
+        assertEquals(List.of("/busy", "/busy", "/push"),
+                PUSHES.stream().map(r -> r.getUrl().encodedPath()).sorted().toList());
+        owner.update("delete from me.push_subscription where endpoint not like '%/push'");
     }
 
     @Test

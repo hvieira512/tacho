@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.net.URI;
 import java.sql.Timestamp;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
@@ -28,6 +29,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 class Sender {
 
     private static final Logger log = LoggerFactory.getLogger(Sender.class);
+    private static final Duration RETRY_AFTER = Duration.ofSeconds(2);
 
     private final JdbcClient db;
     private final TransactionTemplate transaction;
@@ -91,9 +93,15 @@ class Sender {
         return fresh.isEmpty() ? Optional.empty() : Optional.of(Batch.push(fresh));
     }
 
+    /** One phone's trouble never stops the others: every failure is logged, by host only, and the loop goes on. */
     private void send(WebPush.Subscription subscription, Batch.Push push) throws InterruptedException {
         try {
             int status = webPush.send(subscription, push);
+            if (status == 429 || status >= 500) {
+                // The push service refused it, so it wasn't delivered and one retry can't make a second push.
+                Thread.sleep(RETRY_AFTER);
+                status = webPush.send(subscription, push);
+            }
             if (status >= 200 && status < 300) {
                 log.info("Pushed \"{}\" to {}", push.title(), host(subscription));
             } else if (status == 404 || status == 410) {
@@ -104,8 +112,9 @@ class Sender {
                 // 403 is usually a subscription made with other VAPID keys; 429 and 5xx, the push service's trouble.
                 log.error("Push to {} answered {}; \"{}\" is lost", host(subscription), status, push.title());
             }
-        } catch (IOException e) {
-            log.error("Push to {} failed; \"{}\" is lost", host(subscription), push.title(), e);
+        } catch (IOException | RuntimeException e) {
+            // Only the exception's type: its message may hold the endpoint, the browser's secret address.
+            log.error("Push to {} failed with {}; \"{}\" is lost", host(subscription), e.getClass().getName(), push.title());
         }
     }
 

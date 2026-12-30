@@ -23,6 +23,8 @@ class AlertsConsumer {
     private static final Logger log = LoggerFactory.getLogger(AlertsConsumer.class);
     /** How often to look again while the projector is behind. */
     private static final Duration WAIT_STEP = Duration.ofMillis(500);
+    /** How often to warn while the projector doesn't move. */
+    private static final Duration STALLED_WARNING = Duration.ofMinutes(5);
 
     private final Map<String, Object> config;
     private final String topic;
@@ -103,12 +105,21 @@ class AlertsConsumer {
      * waiting.
      */
     private boolean awaitProjector(ConsumerRecord<?, ?> record) {
+        long started = System.nanoTime();
         boolean logged = false;
+        Duration nextWarning = STALLED_WARNING;
         while (alerting.projectorNextOffset(record.topic(), record.partition()) <= record.offset()) {
             if (!logged) {
                 log.info("Waiting for the projector to pass {} partition {} offset {}",
                         record.topic(), record.partition(), record.offset());
                 logged = true;
+            }
+            Duration waited = Duration.ofNanos(System.nanoTime() - started);
+            if (waited.compareTo(nextWarning) >= 0) {
+                // A rebuild takes minutes; this long, the projector is more likely stopped, and no alert goes out.
+                log.warn("Still waiting for the projector after {} minutes, at {} partition {} offset {}: is it running?",
+                        waited.toMinutes(), record.topic(), record.partition(), record.offset());
+                nextWarning = nextWarning.plus(STALLED_WARNING);
             }
             try {
                 Thread.sleep(WAIT_STEP);

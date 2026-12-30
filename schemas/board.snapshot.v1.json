@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "board.snapshot, version 1",
-  "description": "What one fetch of one board returned: either the full job list, or a marker saying nothing changed since an earlier snapshot. Unknown properties are allowed so fields can be added without breaking old readers.",
+  "description": "What one fetch of one board returned: the full job list, a marker saying nothing changed since an earlier snapshot, or word that the fetch failed. Unknown properties are allowed so fields can be added without breaking old readers.",
   "type": "object",
   "required": ["snapshotId", "boardId", "takenAt"],
   "properties": {
@@ -24,6 +24,13 @@
       "required": ["sameAs"],
       "properties": {
         "sameAs": { "type": "string", "minLength": 1, "description": "The snapshotId of the earlier snapshot this one matches." }
+      }
+    },
+    {
+      "title": "failed",
+      "required": ["reason"],
+      "properties": {
+        "reason": { "type": "string", "minLength": 1, "description": "Why the fetch got no usable answer (refused, unreachable, an error status, a page that isn't the feed), for a person reading the topic. A failed check says nothing about the jobs; it only counts towards the board being unreachable. Added after version 1 was published: a detector older than it sends these to the dead-letter topic." }
       }
     }
   ],

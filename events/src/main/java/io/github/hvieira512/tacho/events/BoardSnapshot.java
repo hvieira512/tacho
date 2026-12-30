@@ -11,11 +11,15 @@ import java.util.Objects;
 /**
  * What one fetch of one board returned. Mirrors {@code schemas/board.snapshot.v1.json}.
  *
- * <p>There is no type field on the wire: Jackson tells the two kinds apart by which fields are present
- * ({@code jobs} or {@code sameAs}), exactly as the schema's {@code oneOf} does.
+ * <p>There is no type field on the wire: Jackson tells the three kinds apart by which fields are present
+ * ({@code jobs}, {@code sameAs} or {@code reason}), exactly as the schema's {@code oneOf} does.
  */
 @JsonTypeInfo(use = JsonTypeInfo.Id.DEDUCTION)
-@JsonSubTypes({@JsonSubTypes.Type(BoardSnapshot.Full.class), @JsonSubTypes.Type(BoardSnapshot.Unchanged.class)})
+@JsonSubTypes({
+    @JsonSubTypes.Type(BoardSnapshot.Full.class),
+    @JsonSubTypes.Type(BoardSnapshot.Unchanged.class),
+    @JsonSubTypes.Type(BoardSnapshot.Failed.class)
+})
 public sealed interface BoardSnapshot {
 
     String snapshotId();
@@ -51,6 +55,23 @@ public sealed interface BoardSnapshot {
             Objects.requireNonNull(boardId, "boardId");
             Objects.requireNonNull(takenAt, "takenAt");
             Objects.requireNonNull(sameAs, "sameAs");
+        }
+    }
+
+    /**
+     * The check got no usable answer: refused, unreachable, an error status, or a page that isn't the feed. It says
+     * nothing about the jobs; it only counts towards the board being unreachable.
+     *
+     * @param reason what went wrong, for a person reading the topic
+     */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    record Failed(String snapshotId, String boardId, Instant takenAt, String reason) implements BoardSnapshot {
+
+        public Failed {
+            Objects.requireNonNull(snapshotId, "snapshotId");
+            Objects.requireNonNull(boardId, "boardId");
+            Objects.requireNonNull(takenAt, "takenAt");
+            Objects.requireNonNull(reason, "reason");
         }
     }
 

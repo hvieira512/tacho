@@ -90,10 +90,10 @@ class ContractTest {
 
     // Records don't check these by design: type is not read back, sourceDate stays the site's text, a
     // missing before/after reads as null (see docs/decisions.md), and a snapshot with both jobs and sameAs is read
-    // as whichever kind Jackson deduces; only the schema's oneOf rejects it.
+    // as whichever kind Jackson deduces (likewise jobs and reason); only the schema's oneOf rejects it.
     static Stream<Path> invalidSamplesRecordsCanSee() throws IOException {
         return invalidSamples().filter(s -> !s.getFileName().toString().matches(
-                ".*\\.(wrong-type|posted-type|change-without-before|bad-source-date|full-and-unchanged)\\.json"));
+                ".*\\.(wrong-type|posted-type|change-without-before|bad-source-date|full-and-unchanged|failed-with-jobs)\\.json"));
     }
 
     @Test
@@ -186,9 +186,11 @@ class ContractTest {
     void snapshot_kind_is_told_apart_by_its_fields() {
         BoardSnapshot full = MAPPER.readValue(SAMPLES.resolve("board.snapshot.v1.full.json").toFile(), BoardSnapshot.class);
         BoardSnapshot unchanged = MAPPER.readValue(SAMPLES.resolve("board.snapshot.v1.unchanged.json").toFile(), BoardSnapshot.class);
+        BoardSnapshot failed = MAPPER.readValue(SAMPLES.resolve("board.snapshot.v1.failed.json").toFile(), BoardSnapshot.class);
 
         assertInstanceOf(BoardSnapshot.Full.class, full);
         assertInstanceOf(BoardSnapshot.Unchanged.class, unchanged);
+        assertInstanceOf(BoardSnapshot.Failed.class, failed);
     }
 
     private static List<Error> validate(String contract, JsonNode json) {

@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "job.changed, version 1",
+  "description": "Some of an open job's facts changed. Carries only the facts that changed, before and after. Unknown properties are allowed so fields can be added without breaking old readers.",
+  "type": "object",
+  "required": ["eventId", "type", "jobId", "boardId", "companyId", "snapshotId", "version", "detectedAt", "changes", "schema"],
+  "properties": {
+    "eventId": { "type": "string", "minLength": 1, "description": "Hash of the event's content, so a resent event has the same id." },
+    "type": { "const": "job.changed" },
+    "jobId": { "type": "string", "minLength": 1 },
+    "boardId": { "type": "string", "minLength": 1 },
+    "companyId": { "type": "string", "minLength": 1 },
+    "snapshotId": { "type": "string", "minLength": 1 },
+    "version": { "type": "integer", "minimum": 2, "description": "A change always follows the job's first event, so it is at least 2." },
+    "detectedAt": { "type": "string", "format": "date-time", "description": "When the poller fetched the snapshot." },
+    "changes": {
+      "type": "object",
+      "description": "Fact name, as in job.facts (title, locations, descriptionFingerprint, ...), to how it changed. At least one. A change to descriptionFingerprint alone means only the description changed.",
+      "minProperties": 1,
+      "propertyNames": { "minLength": 1 },
+      "additionalProperties": { "$ref": "#/$defs/change" }
+    },
+    "schema": { "const": 1 }
+  },
+  "$defs": {
+    "change": {
+      "type": "object",
+      "required": ["before", "after", "source"],
+      "properties": {
+        "before": { "description": "The fact's old value, in its job.facts shape. null when the job didn't have the fact." },
+        "after": { "description": "The fact's new value, in its job.facts shape. null when the job no longer has the fact." },
+        "source": { "type": "string", "minLength": 1, "description": "Known values: feed (a field the career site gives), read (guessed from the text by Tacho's parser). Left open like workMode: a reader treats any other value as unknown." }
+      }
+    }
+  }
+}

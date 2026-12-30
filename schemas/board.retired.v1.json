@@ -1,0 +1,14 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "board.retired, version 1",
+  "description": "A board was retired by hand, for example when its company moved to another hiring system. Its jobs close with reason board_retired. Written to board.events, keyed by boardId. Unknown properties are allowed so fields can be added without breaking old readers.",
+  "type": "object",
+  "required": ["eventId", "type", "boardId", "at", "schema"],
+  "properties": {
+    "eventId": { "type": "string", "minLength": 1, "description": "Hash of the event's content, so a resent event has the same id." },
+    "type": { "const": "board.retired" },
+    "boardId": { "type": "string", "minLength": 1 },
+    "at": { "type": "string", "format": "date-time", "description": "When it was retired." },
+    "schema": { "const": 1 }
+  }
+}

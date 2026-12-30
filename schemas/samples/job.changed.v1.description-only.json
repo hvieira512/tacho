@@ -1,0 +1,14 @@
+{
+  "eventId": "sha256:a81f2c6d09e4b735",
+  "type": "job.changed",
+  "jobId": "greenhouse:riskified:4253389005",
+  "boardId": "greenhouse:riskified",
+  "companyId": "riskified",
+  "snapshotId": "6e1a3b5c-7d9f-4b2e-8a0c-2d4f6a8b0c1e",
+  "version": 3,
+  "detectedAt": "2027-01-06T14:20:00Z",
+  "changes": {
+    "descriptionFingerprint": { "before": "sha256:9b2e7d41c0a3f685", "after": "sha256:17c4e0a9b3d2f856", "source": "feed" }
+  },
+  "schema": 1
+}

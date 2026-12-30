@@ -1,0 +1,20 @@
+{
+  "eventId": "sha256:0d6c8b2f4a1e7953",
+  "type": "job.reopened",
+  "jobId": "greenhouse:riskified:4253389005",
+  "boardId": "greenhouse:riskified",
+  "companyId": "riskified",
+  "snapshotId": "4a6c8e0b-2d4f-4a1c-8e3b-6d8f0a2c4e6b",
+  "version": 5,
+  "detectedAt": "2027-01-27T09:40:00Z",
+  "sourceDate": "2026-12-29T16:05:00Z",
+  "facts": {
+    "siteJobId": "4253389005",
+    "title": "Senior Backend Engineer",
+    "url": "https://job-boards.greenhouse.io/riskified/jobs/4253389005",
+    "locations": ["Lisbon, Portugal", "Porto, Portugal"],
+    "workMode": "hybrid",
+    "descriptionFingerprint": "sha256:17c4e0a9b3d2f856"
+  },
+  "schema": 1
+}

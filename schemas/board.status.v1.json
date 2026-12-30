@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "board.status, version 1",
+  "description": "A board's latest health, kept on the compacted board.status topic, keyed by boardId: the newest message per board is its current status. Unknown properties are allowed so fields can be added without breaking old readers.",
+  "type": "object",
+  "required": ["boardId"],
+  "properties": {
+    "boardId": { "type": "string", "minLength": 1 },
+    "lastGoodCheckAt": { "type": "string", "format": "date-time", "description": "The time of the newest check that worked. Absent while the board has never answered." },
+    "unreachableSince": { "type": "string", "format": "date-time", "description": "The time of the first failed check in the current run of failures. Absent while the board is reachable." }
+  }
+}

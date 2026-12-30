@@ -1,0 +1,15 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "board.unreachable, version 1",
+  "description": "A board's checks kept failing, so its jobs are frozen: none closes until it recovers. Written to board.events, keyed by boardId. Unknown properties are allowed so fields can be added without breaking old readers.",
+  "type": "object",
+  "required": ["eventId", "type", "boardId", "at", "since", "schema"],
+  "properties": {
+    "eventId": { "type": "string", "minLength": 1, "description": "Hash of the event's content, so a resent event has the same id." },
+    "type": { "const": "board.unreachable" },
+    "boardId": { "type": "string", "minLength": 1 },
+    "at": { "type": "string", "format": "date-time", "description": "The time of the failed check that made it unreachable." },
+    "since": { "type": "string", "format": "date-time", "description": "The time of the first failed check in the run." },
+    "schema": { "const": 1 }
+  }
+}

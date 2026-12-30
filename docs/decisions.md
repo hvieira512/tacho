@@ -247,3 +247,27 @@ All use zstd. The transaction and offsets topics have a replication factor of 1,
 **Decision.** `.github/workflows/e2e.yml` runs the e2e test on pull requests, nightly at 03:00 UTC and by hand. The `e2e` module is only in the Maven reactor with `-Pe2e`, so the regular `build` job doesn't run it.
 
 **Why.** The plan was nightly only, because a whole-system test is usually slow. Measured, the whole Maven run takes well under a minute on the laptop (the test itself a few seconds after the containers start), far under the three minutes that would make it a burden on every pull request, and a break is caught before merging instead of the next morning. It stays a separate workflow so its failures read as "the system", not "a unit".
+
+## 2026-12-30: `job.changed` carries before and after as plain values, one map entry per changed fact
+
+**Decision.** `changes` maps a fact name, spelled as in `job.facts`, to `{before, after, source}`. `before` and `after` are any JSON value in the fact's own shape (a string for `title`, a list for `locations`), and `null` means the job didn't have the fact. In Java they are `Object` (String, List, Map, Number, Boolean or null), not Jackson's `JsonNode`. `source` is `feed` or `read`, open like `workMode`. The map is never empty, and the record keeps it sorted by fact name.
+
+**Why.** Only what changed keeps the event small and makes "what changed?" the event itself, not a diff every reader has to work out; the cost is that a reader needs the job's earlier events to know its full facts, which `read.job` already keeps. `domain` will build these events and may not see Jackson, so the values must be plain Java. The price is that a record can't tell a missing `before` from `before: null`: both read as null. That is accepted on purpose: the schema still requires both keys, and the detector, the only writer, always writes them. The top-level `changes` map is sorted by fact name, so the facts are always written in the same order; values inside a fact are written as they come.
+
+**Rejected.** Typed fields per fact (`titleBefore`, `titleAfter`, …): a schema change for every new fact the parser learns. `JsonNode` values: a Jackson type in `domain`, which the ArchUnit rule forbids.
+
+## 2026-12-30: `job.closed` has no snapshot when a board is retired, and closed and reopened read open values as unknown
+
+**Decision.** `snapshotId` is optional on `job.closed`: a close confirmed by a fetch names that snapshot; a close because the board was retired has none, and `detectedAt` and `firstMissingAt` are then the time it was retired. `reason` is an open string (`vanished`, `board_retired`) read into `CloseReason`, with `UNKNOWN` for anything newer, like `WorkMode`. The schemas also state the version floors the lifecycle implies: `job.changed` and `job.closed` at least 2, `job.reopened` at least 3.
+
+**Why.** Retiring a board is something Hugo does by hand, not something a fetch saw, so inventing a snapshot id would make the field lie. An open reason lets a later close reason arrive without a new schema version; a reader that doesn't know it still shows the job as closed.
+
+**Rejected.** A required `snapshotId` with a made-up value for retirements; a closed Java enum that fails on a new reason.
+
+## 2026-12-30: Board events are a sealed `BoardEvent`; `board.status` may lack a good check
+
+**Decision.** `board.unreachable`, `board.recovered` and `board.retired` are records nested in a sealed `BoardEvent`, with only `eventId`, `boardId`, `at` and, for unreachable, `since`. Each has its own schema file, like the job events. Their `eventId` is a content hash like the job events'. `board.status` (the compacted topic's value) has no `type` or `schema` field, like `board.state`, and both of its times are optional: `unreachableSince` is absent while the board answers, and `lastGoodCheckAt` is absent for a new board that has never answered.
+
+**Why.** Board events go to their own topic and are keyed by board, so they share nothing with `JobEvent` beyond being events. Each board event is a few lines, so nesting them keeps the family in one file, as `BoardSnapshot` does. A compacted topic carries one kind of value, so a `type` would say nothing. A board added to the watchlist can fail from its very first check; a required `lastGoodCheckAt` would force a fake one, and making a required field optional later would break readers that relied on it.
+
+**Rejected.** A `companyId` on board events: nothing reads it yet, and adding an optional field later is safe.

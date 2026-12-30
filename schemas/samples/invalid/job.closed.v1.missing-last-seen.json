@@ -1,0 +1,13 @@
+{
+  "eventId": "sha256:e40b7a1c5f2d9836",
+  "type": "job.closed",
+  "jobId": "greenhouse:riskified:4253389005",
+  "boardId": "greenhouse:riskified",
+  "companyId": "riskified",
+  "snapshotId": "9c0d2e4f-6a8b-4c1d-9e3f-5a7b9c1d3e5f",
+  "version": 4,
+  "detectedAt": "2027-01-20T11:00:00Z",
+  "reason": "vanished",
+  "firstMissingAt": "2027-01-20T09:50:00Z",
+  "schema": 1
+}

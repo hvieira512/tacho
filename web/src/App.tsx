@@ -1,5 +1,9 @@
-import { type Ref, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ComponentType, type Ref, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { components } from './api'
+import Companies from './Companies'
+import Settings from './Settings'
+import { day, dayAndTime, facts, jobHref } from './shared'
+import Today from './Today'
 
 type Job = components['schemas']['Job']
 type JobDetail = components['schemas']['JobDetail']
@@ -15,27 +19,13 @@ type JobState =
   | { status: 'notFound' }
   | { status: 'loaded'; job: JobDetail }
 
-const day = new Intl.DateTimeFormat('pt-PT', {
-  dateStyle: 'medium',
-  timeZone: 'Europe/Lisbon',
-})
-
-const dayAndTime = new Intl.DateTimeFormat('pt-PT', {
-  dateStyle: 'medium',
-  timeStyle: 'short',
-  timeZone: 'Europe/Lisbon',
-})
-
-// The address picks the view: #/jobs/<encoded id> is one job, anything else is the list.
+// The address picks the view: #/jobs/<encoded id> is one job, #/today, #/companies and #/settings their screens,
+// anything else is the list.
 // A hash rather than a path: plain links and the browser's back and forward buttons just work,
 // with no router library and nothing for a server to map back to index.html.
 function onHashChange(callback: () => void) {
   window.addEventListener('hashchange', callback)
   return () => window.removeEventListener('hashchange', callback)
-}
-
-function jobHref(jobId: string) {
-  return `#/jobs/${encodeURIComponent(jobId)}`
 }
 
 function jobIdFrom(hash: string) {
@@ -49,11 +39,44 @@ function jobIdFrom(hash: string) {
   }
 }
 
+const screens: Record<string, ComponentType> = {
+  '#/today': Today,
+  '#/companies': Companies,
+  '#/settings': Settings,
+}
+
 export default function App() {
   const hash = useSyncExternalStore(onHashChange, () => window.location.hash)
   const jobId = jobIdFrom(hash)
-  // key: a different job is a fresh page, not the previous one's state.
-  return jobId === null ? <JobList /> : <JobPage key={jobId} jobId={jobId} />
+  const Screen = Object.hasOwn(screens, hash) ? screens[hash] : JobList
+  return (
+    <>
+      {/* key: a different job is a fresh page, not the previous one's state. */}
+      {jobId === null ? <Screen /> : <JobPage key={jobId} jobId={jobId} />}
+      <BottomBar hash={hash} />
+    </>
+  )
+}
+
+const tabs = [
+  { href: '#/today', label: 'Today' },
+  { href: '#/', label: 'Jobs' },
+  { href: '#/companies', label: 'Companies' },
+  { href: '#/settings', label: 'Settings' },
+]
+
+function BottomBar({ hash }: { hash: string }) {
+  // The list answers to any address no other view claims; '' is the bare address the app opens on.
+  const current = hash === '' ? '#/' : hash
+  return (
+    <nav className="bottom-bar" aria-label="Screens">
+      {tabs.map((tab) => (
+        <a key={tab.href} href={tab.href} aria-current={tab.href === current ? 'page' : undefined}>
+          {tab.label}
+        </a>
+      ))}
+    </nav>
+  )
 }
 
 function JobList() {
@@ -114,14 +137,6 @@ function JobList() {
         ))}
     </main>
   )
-}
-
-function facts(job: Job) {
-  const workMode =
-    job.workMode === 'unknown' ? 'work mode unknown' : job.workMode
-  return [job.companyName, job.locations.join(', '), workMode]
-    .filter(Boolean)
-    .join(' · ')
 }
 
 function OriginalPosting({ url }: { url: string }) {

@@ -11,6 +11,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Properties;
 import org.apache.kafka.common.serialization.Serdes;
@@ -115,6 +117,36 @@ class DetectorTopologyTest {
     }
 
     @Test
+    void a_job_gone_for_an_hour_of_complete_checks_is_closed_and_reopened_when_it_returns() throws IOException {
+        Instant start = Instant.parse(MAPPER.readTree(sample("board.snapshot.v1.full.json")).get("takenAt").asString());
+        snapshots.pipeInput(BOARD, sample("board.snapshot.v1.full.json"));
+        events.readRecordsToList();
+
+        snapshots.pipeInput(BOARD, withoutFirstJob("s10", start.plus(Duration.ofMinutes(10))));
+        assertTrue(events.isEmpty());
+        snapshots.pipeInput(BOARD, withoutFirstJob("s70", start.plus(Duration.ofMinutes(70))));
+
+        TestRecord<String, byte[]> closed = events.readRecord();
+        assertEquals("greenhouse:riskified:4253389005", closed.key());
+        JsonNode close = MAPPER.readTree(closed.value());
+        assertEquals("job.closed", close.get("type").asString());
+        assertEquals("vanished", close.get("reason").asString());
+        assertEquals(2, close.get("version").asInt());
+        assertTrue(events.isEmpty());
+
+        ObjectNode back = (ObjectNode) MAPPER.readTree(sample("board.snapshot.v1.full.json"));
+        back.put("snapshotId", "s80");
+        back.put("takenAt", start.plus(Duration.ofMinutes(80)).toString());
+        snapshots.pipeInput(BOARD, MAPPER.writeValueAsBytes(back));
+
+        JsonNode reopened = MAPPER.readTree(events.readRecord().value());
+        assertEquals("job.reopened", reopened.get("type").asString());
+        assertEquals(3, reopened.get("version").asInt());
+        assertEquals("4253389005", reopened.get("facts").get("siteJobId").asString());
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
     void an_unreadable_snapshot_goes_to_the_dead_letter_topic_and_the_next_one_is_still_read() throws IOException {
         byte[] garbage = "<html>not a snapshot</html>".getBytes(StandardCharsets.UTF_8);
 
@@ -166,6 +198,14 @@ class DetectorTopologyTest {
 
     private static byte[] sample(String name) throws IOException {
         return Files.readAllBytes(SAMPLES.resolve(name));
+    }
+
+    private static byte[] withoutFirstJob(String snapshotId, Instant takenAt) throws IOException {
+        ObjectNode json = (ObjectNode) MAPPER.readTree(sample("board.snapshot.v1.full.json"));
+        json.put("snapshotId", snapshotId);
+        json.put("takenAt", takenAt.toString());
+        ((ArrayNode) json.get("jobs")).remove(0);
+        return MAPPER.writeValueAsBytes(json);
     }
 
     private static byte[] withExtraJob(byte[] snapshot, String siteJobId) {

@@ -6,9 +6,9 @@ import jakarta.persistence.IdClass;
 import jakarta.persistence.Table;
 import java.time.Instant;
 
-/** One row of {@code read.job_event}: one event applied to a job, as its timeline shows it. Never updated. */
+/** One row of {@code job_event}, in the schema the program picks: one event applied to a job, as its timeline shows it. Never updated. */
 @Entity
-@Table(schema = "read", name = "job_event")
+@Table(name = "job_event")
 @IdClass(JobEventRow.Key.class)
 public class JobEventRow {
 

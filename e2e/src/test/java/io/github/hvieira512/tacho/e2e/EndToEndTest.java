@@ -1,7 +1,18 @@
 package io.github.hvieira512.tacho.e2e;
 
 import io.github.hvieira512.tacho.api.ApiApplication;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
 import io.github.hvieira512.tacho.detector.DetectorApplication;
+import io.github.hvieira512.tacho.events.CloseReason;
+import io.github.hvieira512.tacho.events.FactSource;
+import io.github.hvieira512.tacho.events.JobChanged;
+import io.github.hvieira512.tacho.events.JobClosed;
+import io.github.hvieira512.tacho.events.JobEvent;
+import io.github.hvieira512.tacho.events.JobFacts;
+import io.github.hvieira512.tacho.events.JobReopened;
+import io.github.hvieira512.tacho.events.WorkMode;
 import io.github.hvieira512.tacho.poller.PollerApplication;
 import io.github.hvieira512.tacho.projector.ProjectorApplication;
 import io.github.hvieira512.tacho.readers.FakeGreenhouse;
@@ -11,7 +22,10 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
+import java.sql.Connection;
+import java.sql.DriverManager;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -26,6 +40,10 @@ import mockwebserver3.MockWebServer;
 import mockwebserver3.RecordedRequest;
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -46,6 +64,8 @@ import tools.jackson.databind.json.JsonMapper;
  * production, against a real Kafka and PostgreSQL. Only Greenhouse is fake. A job added to the board must reach
  * {@code GET /api/jobs}, and the test measures the pipeline: from the board's answer with the new job to the API
  * listing it. The 15-minute gate is the poll interval plus its jitter plus this measured time.
+ *
+ * <p>Milestone 2's gate is here too: a rebuild from {@code job.events} alone matches the live tables.
  */
 class EndToEndTest {
 
@@ -161,6 +181,93 @@ class EndToEndTest {
         System.out.printf(
                 "E2E: added to board -> in GET /api/jobs: %d ms (board read -> API, the snapshot-to-API time: %d ms)%n",
                 total, pipeline);
+    }
+
+    @Test
+    void aRebuildFromEventsMatchesTheLiveTables() throws Exception {
+        // Posted through the whole chain: on the board, read by the poller, detected, projected.
+        long id = 4000000003L;
+        String jobId = BOARD + ":" + id;
+        awaitApi(jobs -> jobs.contains(BOARD + ":4000000001"), Duration.ofSeconds(120));
+        JOBS.add(job(id, "Data Engineer"));
+        awaitApi(jobs -> jobs.contains(jobId), BOUND);
+
+        // The detector on this branch only posts and discovers; changing and closing arrive with its next PRs.
+        // Until then these three go straight onto job.events, shaped as the detector will send them.
+        String company;
+        try (var db = owner()) {
+            var query = db.prepareStatement("select company_id from read.job where job_id = ?");
+            query.setString(1, jobId);
+            var rs = query.executeQuery();
+            rs.next();
+            company = rs.getString(1);
+        }
+        Instant t = Instant.parse("2026-12-30T12:00:00Z");
+        publish(
+                new JobChanged("e2e-changed", jobId, BOARD, company, "e2e-2", 2, t,
+                        Map.of("title", new JobChanged.Change("Data Engineer", "Senior Data Engineer", FactSource.FEED))),
+                new JobClosed("e2e-closed", jobId, BOARD, company, "e2e-3", 3, t.plusSeconds(7200),
+                        CloseReason.VANISHED, t.plusSeconds(3600), t.plusSeconds(7200)),
+                new JobReopened("e2e-reopened", jobId, BOARD, company, "e2e-4", 4, t.plusSeconds(10800), null,
+                        new JobFacts(String.valueOf(id), "Senior Data Engineer", "https://example.com/jobs/" + id,
+                                List.of("Lisbon, Portugal"), WorkMode.UNKNOWN, "sha256:00")));
+        awaitTimeline(jobId, 4);
+
+        rebuild(); // throws, listing every row that differs, unless the rebuild matches
+
+        // And the check can fail: a live row the events don't explain is reported, by job id.
+        try (var db = owner()) {
+            var edit = db.prepareStatement("update read.job set title = 'edited by hand' where job_id = ?");
+            edit.setString(1, jobId);
+            edit.executeUpdate();
+        }
+        var mismatch = assertThrows(IllegalStateException.class, EndToEndTest::rebuild);
+        assertTrue(mismatch.getMessage().contains("edited by hand"), mismatch.getMessage());
+    }
+
+    /** The projector started as {@code java -jar projector.jar rebuild} would be, as its own Spring application. */
+    private static void rebuild() {
+        ProjectorApplication.main(new String[] {
+                "rebuild",
+                "--spring.main.web-application-type=none",
+                "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
+                "--spring.datasource.username=tacho_projector",
+                "--spring.datasource.password=projector-e2e",
+                "--kafka.bootstrap-servers=" + KAFKA.getBootstrapServers()});
+    }
+
+    private static Connection owner() throws Exception {
+        return DriverManager.getConnection(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword());
+    }
+
+    private static void publish(JobEvent... events) throws Exception {
+        try (var producer = new KafkaProducer<String, String>(Map.of(
+                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers(),
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class))) {
+            for (JobEvent event : events) {
+                producer.send(new ProducerRecord<>("job.events", event.jobId(), JSON.writeValueAsString(event))).get();
+            }
+        }
+    }
+
+    /** Waits until GET /api/jobs/{jobId} shows this many timeline entries, i.e. the live projector applied them. */
+    private static void awaitTimeline(String jobId, int entries) throws Exception {
+        HttpClient http = HttpClient.newHttpClient();
+        HttpRequest request = HttpRequest.newBuilder(URI.create(api + "/api/jobs/" + jobId)).build();
+        long deadline = System.nanoTime() + BOUND.toNanos();
+        String body = "";
+        while (System.nanoTime() < deadline) {
+            if (PROJECTOR_FAILED.get() != null) {
+                throw new AssertionError("the projector stopped", PROJECTOR_FAILED.get());
+            }
+            body = http.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            if (JSON.readTree(body).path("timeline").size() == entries) {
+                return;
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("GET /api/jobs/" + jobId + " did not show " + entries + " timeline entries; it had " + body);
     }
 
     /** The topics job in compose.yaml, word for word, so the programs meet the topics production gives them. */

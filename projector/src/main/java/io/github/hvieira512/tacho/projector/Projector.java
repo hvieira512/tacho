@@ -38,6 +38,18 @@ class Projector {
 
     /** Blocks until {@link #stop()} is called; throws if an event can't be applied, leaving it unapplied. */
     void run() {
+        run(false);
+    }
+
+    /**
+     * Like {@link #run()}, but returns once every partition is read up to where it ended when this started: a
+     * replay that finishes even while new events keep arriving.
+     */
+    void runToEnd() {
+        run(true);
+    }
+
+    private void run(boolean toEnd) {
         try (var consumer = new KafkaConsumer<String, String>(config)) {
             this.consumer = consumer;
             // assign, not subscribe: no consumer group, so Kafka never moves partitions or offsets behind our back.
@@ -52,7 +64,9 @@ class Projector {
             for (TopicPartition partition : partitions) {
                 consumer.seek(partition, projection.nextOffset(partition));
             }
-            while (!stopped) {
+            // With read_committed these are the last committed positions, so the replay never waits on an open transaction.
+            Map<TopicPartition, Long> end = toEnd ? consumer.endOffsets(partitions) : Map.of();
+            while (!stopped && !(toEnd && reached(consumer, end))) {
                 for (var record : consumer.poll(Duration.ofSeconds(1))) {
                     projection.apply(record);
                 }
@@ -60,6 +74,10 @@ class Projector {
         } catch (WakeupException stopped) {
             // stop() was called: nothing to do, every applied event is already committed with its offset.
         }
+    }
+
+    private static boolean reached(KafkaConsumer<?, ?> consumer, Map<TopicPartition, Long> end) {
+        return end.entrySet().stream().allMatch(e -> consumer.position(e.getKey()) >= e.getValue());
     }
 
     /** Safe from any thread. */

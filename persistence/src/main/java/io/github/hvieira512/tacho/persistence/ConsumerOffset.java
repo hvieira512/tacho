@@ -5,9 +5,9 @@ import jakarta.persistence.Id;
 import jakarta.persistence.IdClass;
 import jakarta.persistence.Table;
 
-/** The next Kafka offset to read in one partition: one row of {@code read.consumer_offset}. */
+/** The next Kafka offset to read in one partition: one row of {@code consumer_offset}, in the schema the program picks. */
 @Entity
-@Table(schema = "read", name = "consumer_offset")
+@Table(name = "consumer_offset")
 @IdClass(ConsumerOffset.Key.class)
 public class ConsumerOffset {
 

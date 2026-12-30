@@ -24,6 +24,12 @@ import java.util.TreeMap;
  * @param lastCompleteSnapshotId the last complete full snapshot, the only one an unchanged marker may repeat; null
  *     until one has been seen
  * @param heldSince the 30% guard is holding closes back, with the same jobs missing since this time; null when not
+ * @param lastGoodCheckAt the time of the newest check that got an answer from the board (full, incomplete or
+ *     unchanged); null until one has, and in states written before it was kept
+ * @param lastCompleteCheckAt the time of the newest complete check: a complete full snapshot, or an unchanged marker
+ *     repeating one; null until one has been seen, and in states written before it was kept
+ * @param failedChecks failed checks in a row since the last good one; 0 when missing on the wire
+ * @param failingSince the time of the first of those failed checks; null when there are none
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
 @JsonInclude(JsonInclude.Include.NON_NULL)
@@ -34,7 +40,11 @@ public record BoardState(
         @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, KnownJob> jobs,
         String companyId,
         String lastCompleteSnapshotId,
-        Instant heldSince) {
+        Instant heldSince,
+        Instant lastGoodCheckAt,
+        Instant lastCompleteCheckAt,
+        @JsonInclude(JsonInclude.Include.NON_DEFAULT) int failedChecks,
+        Instant failingSince) {
 
     public BoardState {
         Objects.requireNonNull(boardId, "boardId");
@@ -46,11 +56,27 @@ public record BoardState(
         if (lastCompleteSnapshotId != null && companyId == null) {
             throw new IllegalArgumentException("a complete snapshot was seen, so the company is known");
         }
+        if (failedChecks < 0) throw new IllegalArgumentException("failedChecks can't be negative, was " + failedChecks);
+        if ((failedChecks > 0) != (failingSince != null)) {
+            throw new IllegalArgumentException("failingSince is set exactly when there are failed checks");
+        }
+    }
+
+    /** A board's jobs as of a check, with no health kept yet: see {@link #withHealth}. */
+    public BoardState(String boardId, boolean baselined, List<String> jobIds, Map<String, KnownJob> jobs,
+            String companyId, String lastCompleteSnapshotId, Instant heldSince) {
+        this(boardId, baselined, jobIds, jobs, companyId, lastCompleteSnapshotId, heldSince, null, null, 0, null);
     }
 
     /** A board seen before any of this was kept: facts, closes or the last complete snapshot. */
     public BoardState(String boardId, boolean baselined, List<String> jobIds, Map<String, KnownJob> jobs) {
         this(boardId, baselined, jobIds, jobs, null, null, null);
+    }
+
+    /** The same jobs, with the board's health after a check. */
+    public BoardState withHealth(Instant lastGoodCheckAt, Instant lastCompleteCheckAt, int failedChecks, Instant failingSince) {
+        return new BoardState(boardId, baselined, jobIds, jobs, companyId, lastCompleteSnapshotId, heldSince,
+                lastGoodCheckAt, lastCompleteCheckAt, failedChecks, failingSince);
     }
 
     /**

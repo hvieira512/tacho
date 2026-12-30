@@ -21,9 +21,13 @@
     },
     "companyId": { "type": "string", "minLength": 1, "description": "The board's company, from the last complete snapshot, so a close confirmed by an unchanged marker can name it. Missing until a complete snapshot has been seen." },
     "lastCompleteSnapshotId": { "type": "string", "minLength": 1, "description": "The last complete full snapshot. An unchanged marker that points at it is a complete check with the same list, at the marker's time; one that points anywhere else is ignored. Missing until a complete snapshot has been seen." },
-    "heldSince": { "type": "string", "format": "date-time", "description": "The 30% guard is holding closes back: at least 5 jobs and more than 30% of the open ones went missing at once, and the same jobs have been missing since this time. Once that lasts an hour of complete checks, they close. Missing when the guard isn't holding." }
+    "heldSince": { "type": "string", "format": "date-time", "description": "The 30% guard is holding closes back: at least 5 jobs and more than 30% of the open ones went missing at once, and the same jobs have been missing since this time. Once that lasts an hour of complete checks, they close. Missing when the guard isn't holding." },
+    "lastGoodCheckAt": { "type": "string", "format": "date-time", "description": "The time of the newest check that got an answer from the board: full, incomplete or unchanged. Feeds board.status. Missing until a check has worked, and in states written before it was kept." },
+    "lastCompleteCheckAt": { "type": "string", "format": "date-time", "description": "The time of the newest complete check: a complete full snapshot, or an unchanged marker repeating one. A new job seen more than 24 hours after it, with no site date, is discovered rather than posted. Missing until a complete check has been seen, and in states written before it was kept." },
+    "failedChecks": { "type": "integer", "minimum": 0, "description": "Failed checks in a row since the last good one. The third makes the board unreachable. Missing means 0." },
+    "failingSince": { "type": "string", "format": "date-time", "description": "The time of the first of those failed checks. Present exactly when failedChecks is above 0." }
   },
-  "dependentRequired": { "lastCompleteSnapshotId": ["companyId"] },
+  "dependentRequired": { "lastCompleteSnapshotId": ["companyId"], "failingSince": ["failedChecks"] },
   "$defs": {
     "knownJob": {
       "type": "object",

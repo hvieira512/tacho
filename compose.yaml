@@ -78,6 +78,12 @@ services:
         # Keyed by job id. The story of every job, kept forever.
         create --topic job.events --partitions 6 --replication-factor 1 \
           --config retention.ms=-1 --config max.message.bytes=8388608 --config compression.type=zstd
+        # Keyed by board id. Unreachable and recovered, kept forever like job.events.
+        create --topic board.events --partitions 3 --replication-factor 1 \
+          --config retention.ms=-1 --config compression.type=zstd
+        # Keyed by board id. Compacted: only each board's newest status is kept.
+        create --topic board.status --partitions 3 --replication-factor 1 \
+          --config cleanup.policy=compact --config compression.type=zstd
         # Snapshots the detector couldn't read, kept 30 days to look at. Streams won't create it itself.
         create --topic dlq.board.snapshots --partitions 1 --replication-factor 1 \
           --config retention.ms=2592000000 --config max.message.bytes=8388608 --config compression.type=zstd

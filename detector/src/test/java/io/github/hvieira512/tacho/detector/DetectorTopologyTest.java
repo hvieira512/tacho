@@ -2,6 +2,7 @@ package io.github.hvieira512.tacho.detector;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -43,6 +44,8 @@ class DetectorTopologyTest {
     private TestInputTopic<String, byte[]> snapshots;
     private TestOutputTopic<String, byte[]> events;
     private TestOutputTopic<String, byte[]> deadLetters;
+    private TestOutputTopic<String, byte[]> boardEvents;
+    private TestOutputTopic<String, byte[]> boardStatus;
 
     @BeforeEach
     void startTopology() {
@@ -57,6 +60,8 @@ class DetectorTopologyTest {
         snapshots = driver.createInputTopic(DetectorTopology.SNAPSHOTS, Serdes.String().serializer(), Serdes.ByteArray().serializer());
         events = driver.createOutputTopic(DetectorTopology.EVENTS, Serdes.String().deserializer(), Serdes.ByteArray().deserializer());
         deadLetters = driver.createOutputTopic(DetectorTopology.DEAD_LETTERS, Serdes.String().deserializer(), Serdes.ByteArray().deserializer());
+        boardEvents = driver.createOutputTopic(DetectorTopology.BOARD_EVENTS, Serdes.String().deserializer(), Serdes.ByteArray().deserializer());
+        boardStatus = driver.createOutputTopic(DetectorTopology.BOARD_STATUS, Serdes.String().deserializer(), Serdes.ByteArray().deserializer());
     }
 
     @AfterEach
@@ -147,6 +152,39 @@ class DetectorTopologyTest {
     }
 
     @Test
+    void three_failed_checks_make_the_board_unreachable_and_the_next_answer_recovers_it_with_the_status_kept_per_board()
+            throws IOException {
+        Instant start = Instant.parse(MAPPER.readTree(sample("board.snapshot.v1.full.json")).get("takenAt").asString());
+        snapshots.pipeInput(BOARD, sample("board.snapshot.v1.full.json"));
+        events.readRecordsToList();
+        for (int minute = 10; minute <= 30; minute += 10) {
+            snapshots.pipeInput(BOARD, failed("f" + minute, start.plus(Duration.ofMinutes(minute))));
+        }
+
+        TestRecord<String, byte[]> unreachable = boardEvents.readRecord();
+        assertEquals(BOARD, unreachable.key());
+        JsonNode down = MAPPER.readTree(unreachable.value());
+        assertEquals("board.unreachable", down.get("type").asString());
+        assertEquals(start.plus(Duration.ofMinutes(10)).toString(), down.get("since").asString());
+        JsonNode status = MAPPER.readTree(boardStatus.readKeyValuesToMap().get(BOARD));
+        assertEquals(start.toString(), status.get("lastGoodCheckAt").asString());
+        assertEquals(start.plus(Duration.ofMinutes(10)).toString(), status.get("unreachableSince").asString());
+
+        ObjectNode answered = (ObjectNode) MAPPER.readTree(sample("board.snapshot.v1.unchanged.json"));
+        answered.put("takenAt", start.plus(Duration.ofMinutes(40)).toString());
+        snapshots.pipeInput(BOARD, MAPPER.writeValueAsBytes(answered));
+
+        assertEquals("board.recovered", MAPPER.readTree(boardEvents.readRecord().value()).get("type").asString());
+        assertTrue(boardEvents.isEmpty());
+        // Read as the compacted topic will keep it: the newest status per board.
+        status = MAPPER.readTree(boardStatus.readKeyValuesToMap().get(BOARD));
+        assertEquals(start.plus(Duration.ofMinutes(40)).toString(), status.get("lastGoodCheckAt").asString());
+        assertFalse(status.has("unreachableSince"));
+        assertTrue(events.isEmpty());
+        assertTrue(deadLetters.isEmpty());
+    }
+
+    @Test
     void an_unreadable_snapshot_goes_to_the_dead_letter_topic_and_the_next_one_is_still_read() throws IOException {
         byte[] garbage = "<html>not a snapshot</html>".getBytes(StandardCharsets.UTF_8);
 
@@ -198,6 +236,13 @@ class DetectorTopologyTest {
 
     private static byte[] sample(String name) throws IOException {
         return Files.readAllBytes(SAMPLES.resolve(name));
+    }
+
+    private static byte[] failed(String snapshotId, Instant takenAt) throws IOException {
+        ObjectNode json = (ObjectNode) MAPPER.readTree(sample("board.snapshot.v1.failed.json"));
+        json.put("snapshotId", snapshotId);
+        json.put("takenAt", takenAt.toString());
+        return MAPPER.writeValueAsBytes(json);
     }
 
     private static byte[] withoutFirstJob(String snapshotId, Instant takenAt) throws IOException {

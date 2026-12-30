@@ -8,12 +8,14 @@ import java.time.Instant;
 import java.util.List;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
 /**
  * Turns what a reader saw into the snapshot to send: a full one when the list changed, an unchanged marker when it
- * didn't, and a full one at least daily and first after every restart. A failed read sends nothing.
+ * didn't, and a full one at least daily and first after every restart. A failed read is reported as failed, so the
+ * detector can count it.
  *
  * <p>It remembers, in memory, the last complete snapshot actually sent per board. Memory is enough: after a restart
  * it is empty, so the first snapshot is full, which is what the design asks for anyway.
@@ -33,8 +35,8 @@ class SnapshotDecider {
     }
 
     /**
-     * @return the snapshot to send, or empty when there is nothing to report: a failed read, or a 304 when a full
-     *     snapshot is due (the caller then makes the reader forget its ETag and reads again)
+     * @return the snapshot to send, or empty when a full snapshot is due but the board answered 304 (the caller then
+     *     makes the reader forget its ETag and reads again)
      */
     Optional<BoardSnapshot> decide(Poller.Board board, Outcome outcome) {
         Instant now = clock.instant();
@@ -49,7 +51,9 @@ class SnapshotDecider {
             // A full one is due (first since restart, or a day old) but the board only said "same": read again.
             case Outcome.Unchanged ignored -> Optional.empty();
             case Outcome.Incomplete incomplete -> Optional.of(full(board, now, false, incomplete.jobs()));
-            case Outcome.Failed ignored -> Optional.empty();
+            // An exception without a message gives a null reason; the failure must still be counted.
+            case Outcome.Failed failed -> Optional.of(new BoardSnapshot.Failed(UUID.randomUUID().toString(), board.id(), now,
+                    Objects.requireNonNullElse(failed.reason(), "no reason given")));
         };
     }
 

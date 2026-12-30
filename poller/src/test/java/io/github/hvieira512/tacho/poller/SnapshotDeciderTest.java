@@ -123,8 +123,18 @@ class SnapshotDeciderTest {
     }
 
     @Test
-    void aFailedReadSendsNothing() {
-        assertTrue(decider.decide(BOARD, new Outcome.Failed("HTTP 500")).isEmpty());
+    void aFailedReadIsReportedAndLeavesTheLastFullOneToPointAt() {
+        BoardSnapshot first = sendAndGet(new Outcome.Complete(JOBS));
+
+        BoardSnapshot.Failed failed = assertInstanceOf(BoardSnapshot.Failed.class, sendAndGet(new Outcome.Failed("HTTP 500")));
+        BoardSnapshot.Failed noReason = assertInstanceOf(BoardSnapshot.Failed.class, sendAndGet(new Outcome.Failed(null)));
+
+        assertEquals(BOARD.id(), failed.boardId());
+        assertEquals(START, failed.takenAt());
+        assertEquals("HTTP 500", failed.reason());
+        assertEquals("no reason given", noReason.reason());
+        BoardSnapshot.Unchanged next = assertInstanceOf(BoardSnapshot.Unchanged.class, sendAndGet(new Outcome.Complete(JOBS)));
+        assertEquals(first.snapshotId(), next.sameAs());
     }
 
     @Test

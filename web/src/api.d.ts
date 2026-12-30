@@ -81,7 +81,7 @@ export interface components {
         PushSubscription: {
             /**
              * Format: uri
-             * @description The push service's address for this browser; secret, since anyone holding it can push.
+             * @description The push service's address for this browser; secret, since anyone holding it can push. Only the push services of Chrome, Firefox, Edge and Safari are taken, since the alerts program posts to it.
              */
             endpoint: string;
             keys: {

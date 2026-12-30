@@ -104,8 +104,10 @@ components:
           type: string
           format: uri
           maxLength: 2048
-          pattern: "^https://"
-          description: The push service's address for this browser; secret, since anyone holding it can push.
+          pattern: "^https://(fcm\\.googleapis\\.com|[^/]+\\.push\\.services\\.mozilla\\.com|[^/]+\\.notify\\.windows\\.com|[^/]+\\.push\\.apple\\.com)/"
+          description: >-
+            The push service's address for this browser; secret, since anyone holding it can push. Only the push services
+            of Chrome, Firefox, Edge and Safari are taken, since the alerts program posts to it.
         keys:
           type: object
           required: [p256dh, auth]

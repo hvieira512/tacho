@@ -273,6 +273,7 @@ class ApiContractTest {
         ObjectNode subscription = subscription("https://fcm.googleapis.com/fcm/send/abc");
         // What a browser sends, so the contract must accept it.
         assertEquals(List.of(), validate(subscription, PUSH_SUBSCRIPTION_SCHEMA));
+        assertEquals(List.of(), validate(subscription("https://web.push.apple.com/abc"), PUSH_SUBSCRIPTION_SCHEMA));
 
         assertEquals(204, post("/api/push-subscription", subscription).statusCode());
         ((ObjectNode) subscription.get("keys")).put("auth", "BBBBBBBBBBBBBBBBBBBBBB");
@@ -284,13 +285,16 @@ class ApiContractTest {
 
     @Test
     void a_push_subscription_that_breaks_the_contract_is_400() throws Exception {
-        ObjectNode plainHttp = subscription("http://push.example.com/abc");
-        ObjectNode shortKey = subscription("https://push.example.com/abc");
+        ObjectNode plainHttp = subscription("http://fcm.googleapis.com/fcm/send/abc");
+        // Not a push service: the alerts program would post into whatever network the address points at.
+        ObjectNode otherHost = subscription("https://192.168.1.1/fcm/send/abc");
+        ObjectNode lookalike = subscription("https://fcm.googleapis.com.example.com/fcm/send/abc");
+        ObjectNode shortKey = subscription("https://fcm.googleapis.com/fcm/send/abc");
         ((ObjectNode) shortKey.get("keys")).put("p256dh", "BAAA");
-        ObjectNode noKeys = subscription("https://push.example.com/abc");
+        ObjectNode noKeys = subscription("https://fcm.googleapis.com/fcm/send/abc");
         noKeys.remove("keys");
 
-        for (ObjectNode bad : List.of(plainHttp, shortKey, noKeys)) {
+        for (ObjectNode bad : List.of(plainHttp, otherHost, lookalike, shortKey, noKeys)) {
             assertEquals(400, post("/api/push-subscription", bad).statusCode(), bad.toString());
             assertTrue(!validate(bad, PUSH_SUBSCRIPTION_SCHEMA).isEmpty(), bad.toString());
         }

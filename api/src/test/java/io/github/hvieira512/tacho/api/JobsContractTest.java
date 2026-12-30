@@ -13,14 +13,14 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
-import java.util.HashSet;
+import java.sql.SQLException;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataAccessException;
 import org.springframework.boot.test.web.server.LocalServerPort;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
@@ -29,7 +29,6 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
-import tools.jackson.dataformat.yaml.YAMLMapper;
 
 /**
  * Calls the real endpoint, backed by a real PostgreSQL migrated with the real migrations, and checks the answer
@@ -83,11 +82,8 @@ class JobsContractTest {
     void response_matches_openapi_yaml() throws Exception {
         JsonNode body = getJobs();
 
+        // Job lists every field as required and allows no others, so this also checks the field set exactly.
         assertEquals(List.of(), validate(body));
-        Set<String> contractFields = new HashSet<>(openapi().at("/components/schemas/Job/properties").propertyNames());
-        for (JsonNode job : body) {
-            assertEquals(contractFields, new HashSet<>(job.propertyNames()));
-        }
     }
 
     @Test
@@ -106,8 +102,9 @@ class JobsContractTest {
     void the_api_role_cannot_write() {
         var api = new JdbcTemplate(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "tacho_api", API_PASSWORD));
 
-        assertThrows(Exception.class,
-                () -> api.update("update read.job set title = 'x'"));
+        var refused = assertThrows(DataAccessException.class, () -> api.update("update read.job set title = 'x'"));
+        // 42501 is PostgreSQL's insufficient_privilege: refused by the grants, not failing for some other reason.
+        assertEquals("42501", ((SQLException) refused.getMostSpecificCause()).getSQLState());
     }
 
     private JsonNode getJobs() throws Exception {
@@ -127,10 +124,6 @@ class JobsContractTest {
         Schema schema = registry.getSchema(SchemaLocation.of(OPENAPI.toUri() + RESPONSE_SCHEMA));
         // Formats (date-time, uri) are only notes by default in 2020-12; the contract means them, so check them.
         return schema.validate(body, context -> context.executionConfig(config -> config.formatAssertionsEnabled(true)));
-    }
-
-    private static JsonNode openapi() {
-        return YAMLMapper.builder().build().readTree(OPENAPI.toFile());
     }
 
     private void insertJob(String jobId, String title, String locations, String postedAt, String status) {

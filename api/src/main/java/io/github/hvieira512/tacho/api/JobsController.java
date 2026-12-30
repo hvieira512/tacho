@@ -15,7 +15,9 @@ class JobsController {
         this.db = db;
     }
 
-    // ponytail: every open job in one response (about 200 today); add paging when the list outgrows a page.
+    // ponytail: the inner join deliberately drops a job with no ref.company row; companies are never deleted, so
+    // that would be a bug upstream, not something to show. Every open job in one response (about 200 today);
+    // add paging when the list outgrows a page.
     @GetMapping("/api/jobs")
     List<Job> openJobs() {
         return db.sql("""

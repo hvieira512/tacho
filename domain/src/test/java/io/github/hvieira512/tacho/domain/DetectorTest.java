@@ -380,6 +380,30 @@ class DetectorTest {
                 detection.state().jobs().get("greenhouse:riskified:1"));
         assertEquals(reopened.eventId(),
                 Detector.check(state, incompleteAt("s80", 80, job("1", "Senior Backend Engineer"))).events().getFirst().eventId());
+
+        BoardState afterReopen = Detector.check(detection.state(), fullAt("s90", 90)).state();
+        assertEquals(List.of(), Detector.check(afterReopen, fullAt("s140", 140)).events());
+        JobClosed closedAgain = (JobClosed) Detector.check(afterReopen, fullAt("s150", 150)).events().getFirst();
+        assertEquals(4, closedAgain.version());
+        assertEquals(minute(80), closedAgain.lastSeenAt());
+        assertEquals(minute(90), closedAgain.firstMissingAt());
+    }
+
+    @Test
+    void the_guard_keeps_holding_while_new_jobs_are_posted_and_closes_the_vanished_ones_after_an_hour() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, jobs(1, 50))).state();
+        state = Detector.check(state, fullAt("s10", 10, jobs(21, 50))).state();
+        for (int minute = 20; minute < 70; minute += 10) {
+            Detection detection = Detector.check(state, fullAt("s" + minute, minute, jobs(21, 50 + minute / 10 - 1)));
+            assertEquals(List.of(JobPosted.class), detection.events().stream().map(Object::getClass).toList());
+            state = detection.state();
+            assertEquals(minute(10), state.heldSince());
+        }
+
+        Detection detection = Detector.check(state, fullAt("s70", 70, jobs(21, 55)));
+
+        assertEquals(20, detection.events().size());
+        detection.events().forEach(event -> assertInstanceOf(JobClosed.class, event));
     }
 
     @Test

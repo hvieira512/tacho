@@ -93,6 +93,25 @@ paths:
           description: Saved. Saving the same endpoint again replaces its keys.
         "400":
           description: The body is not a valid push subscription.
+    delete:
+      operationId: deletePushSubscription
+      summary: Turn alerts off for this browser
+      requestBody:
+        required: true
+        description: The endpoint in the body, not the address, since anyone holding it can push.
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [endpoint]
+              properties:
+                endpoint:
+                  type: string
+      responses:
+        "204":
+          description: Deleted, or there was nothing to delete.
+        "400":
+          description: The body has no endpoint.
   /api/today:
     get:
       operationId: getToday
@@ -157,7 +176,8 @@ components:
           pattern: "^https://(fcm\\.googleapis\\.com|[^/]+\\.push\\.services\\.mozilla\\.com|[^/]+\\.notify\\.windows\\.com|[^/]+\\.push\\.apple\\.com)/"
           description: >-
             The push service's address for this browser; secret, since anyone holding it can push. Only the push services
-            of Chrome, Firefox, Edge and Safari are taken, since the alerts program posts to it.
+            of Chrome, Firefox, Edge and Safari are taken, on the default port and with no user info, since the alerts
+            program posts to it.
         keys:
           type: object
           required: [p256dh, auth]
@@ -165,7 +185,7 @@ components:
             p256dh:
               type: string
               pattern: "^[A-Za-z0-9_-]{87}$"
-              description: The browser's P-256 public key, uncompressed, base64url without padding.
+              description: The browser's P-256 public key, uncompressed, base64url without padding; a point on the curve.
             auth:
               type: string
               pattern: "^[A-Za-z0-9_-]{22}$"

@@ -67,7 +67,8 @@ export interface paths {
         put?: never;
         /** Turn alerts on for this browser */
         post: operations["savePushSubscription"];
-        delete?: never;
+        /** Turn alerts off for this browser */
+        delete: operations["deletePushSubscription"];
         options?: never;
         head?: never;
         patch?: never;
@@ -132,11 +133,11 @@ export interface components {
         PushSubscription: {
             /**
              * Format: uri
-             * @description The push service's address for this browser; secret, since anyone holding it can push. Only the push services of Chrome, Firefox, Edge and Safari are taken, since the alerts program posts to it.
+             * @description The push service's address for this browser; secret, since anyone holding it can push. Only the push services of Chrome, Firefox, Edge and Safari are taken, on the default port and with no user info, since the alerts program posts to it.
              */
             endpoint: string;
             keys: {
-                /** @description The browser's P-256 public key, uncompressed, base64url without padding. */
+                /** @description The browser's P-256 public key, uncompressed, base64url without padding; a point on the curve. */
                 p256dh: string;
                 /** @description The browser's 16-byte auth secret, base64url without padding. */
                 auth: string;
@@ -404,6 +405,38 @@ export interface operations {
                 content?: never;
             };
             /** @description The body is not a valid push subscription. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    deletePushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The endpoint in the body, not the address, since anyone holding it can push. */
+        requestBody: {
+            content: {
+                "application/json": {
+                    endpoint: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Deleted, or there was nothing to delete. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body has no endpoint. */
             400: {
                 headers: {
                     [name: string]: unknown;

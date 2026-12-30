@@ -54,5 +54,6 @@ grant select, insert on me.alert_sent to tacho_alerts;
 grant select, insert, update on me.alert_offset to tacho_alerts;
 grant select, delete on me.push_subscription to tacho_alerts;
 
--- The API saves the subscription a browser sends; saving the same endpoint again replaces its keys.
-grant select, insert, update on me.push_subscription to tacho_api;
+-- The API saves the subscription a browser sends (saving the same endpoint again replaces its keys), and deletes it
+-- when the phone turns alerts off.
+grant select, insert, update, delete on me.push_subscription to tacho_api;

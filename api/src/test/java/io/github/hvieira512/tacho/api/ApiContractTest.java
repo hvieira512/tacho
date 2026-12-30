@@ -9,7 +9,12 @@ import com.networknt.schema.Schema;
 import com.networknt.schema.SchemaLocation;
 import com.networknt.schema.SchemaRegistry;
 import com.networknt.schema.SpecificationVersion;
+import java.math.BigInteger;
 import java.net.URI;
+import java.security.KeyPairGenerator;
+import java.security.interfaces.ECPublicKey;
+import java.security.spec.ECGenParameterSpec;
+import java.util.Base64;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
@@ -299,20 +304,72 @@ class ApiContractTest {
         ((ObjectNode) shortKey.get("keys")).put("p256dh", "BAAA");
         ObjectNode noKeys = subscription("https://fcm.googleapis.com/fcm/send/abc");
         noKeys.remove("keys");
+        ObjectNode port = subscription("https://fcm.googleapis.com:8443/fcm/send/abc");
+        ObjectNode userInfo = subscription("https://someone@fcm.googleapis.com/fcm/send/abc");
+        // The right length and prefix, but (0, 0) is not on the curve.
+        ObjectNode offCurve = subscription("https://fcm.googleapis.com/fcm/send/abc");
+        ((ObjectNode) offCurve.get("keys")).put("p256dh", "B" + "A".repeat(86));
 
-        for (ObjectNode bad : List.of(plainHttp, otherHost, lookalike, shortKey, noKeys)) {
+        for (ObjectNode bad : List.of(plainHttp, otherHost, lookalike, shortKey, noKeys, port, userInfo)) {
             assertEquals(400, post("/api/push-subscription", bad).statusCode(), bad.toString());
             assertTrue(!validate(bad, PUSH_SUBSCRIPTION_SCHEMA).isEmpty(), bad.toString());
         }
+        // A pattern can't check the curve; only the API does.
+        assertEquals(400, post("/api/push-subscription", offCurve).statusCode());
         assertEquals(0, owner.queryForObject("select count(*) from me.push_subscription", Integer.class));
     }
 
-    /** As PushSubscription.toJSON() gives it: a P-256 point starts with 4, which is "B" in base64url. */
+    @Test
+    void turning_alerts_off_deletes_the_subscription_and_is_idempotent() throws Exception {
+        assertEquals(204, post("/api/push-subscription", subscription("https://fcm.googleapis.com/fcm/send/abc")).statusCode());
+        String body = "{\"endpoint\":\"https://fcm.googleapis.com/fcm/send/abc\"}";
+
+        assertEquals(204, delete("/api/push-subscription", body).statusCode());
+        assertEquals(204, delete("/api/push-subscription", body).statusCode());
+        assertEquals(400, delete("/api/push-subscription", "{}").statusCode());
+
+        assertEquals(0, owner.queryForObject("select count(*) from me.push_subscription", Integer.class));
+    }
+
+    private HttpResponse<String> delete(String path, String json) throws Exception {
+        return HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                        .header("Content-Type", "application/json")
+                        .method("DELETE", HttpRequest.BodyPublishers.ofString(json))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** A real browser key: a P-256 point, uncompressed, base64url. */
+    private static final String PHONE_KEY = phoneKey();
+
+    private static String phoneKey() {
+        try {
+            var generator = KeyPairGenerator.getInstance("EC");
+            generator.initialize(new ECGenParameterSpec("secp256r1"));
+            var point = ((ECPublicKey) generator.generateKeyPair().getPublic()).getW();
+            byte[] raw = new byte[65];
+            raw[0] = 4;
+            copy32(point.getAffineX(), raw, 1);
+            copy32(point.getAffineY(), raw, 33);
+            return Base64.getUrlEncoder().withoutPadding().encodeToString(raw);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static void copy32(BigInteger n, byte[] into, int at) {
+        byte[] bytes = n.toByteArray();
+        int length = Math.min(bytes.length, 32);
+        System.arraycopy(bytes, bytes.length - length, into, at + 32 - length, length);
+    }
+
+    /** As PushSubscription.toJSON() gives it. */
     private static ObjectNode subscription(String endpoint) {
         ObjectNode subscription = JSON.createObjectNode();
         subscription.put("endpoint", endpoint);
         subscription.putNull("expirationTime");
-        subscription.putObject("keys").put("p256dh", "B" + "A".repeat(86)).put("auth", "A".repeat(22));
+        subscription.putObject("keys").put("p256dh", PHONE_KEY).put("auth", "A".repeat(22));
         return subscription;
     }
 

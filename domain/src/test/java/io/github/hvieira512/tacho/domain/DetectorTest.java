@@ -33,7 +33,7 @@ class DetectorTest {
         assertEquals("s1", first.snapshotId());
         assertEquals(1, first.version());
         assertEquals(NINE_FORTY, first.detectedAt());
-        assertEquals(new BoardState(BOARD, List.of("greenhouse:riskified:1", "greenhouse:riskified:2")), detection.state());
+        assertEquals(new BoardState(BOARD, true, List.of("greenhouse:riskified:1", "greenhouse:riskified:2")), detection.state());
     }
 
     @Test
@@ -104,6 +104,31 @@ class DetectorTest {
     }
 
     @Test
+    void after_an_incomplete_first_check_jobs_are_discovered_until_a_complete_one() {
+        Detection partial = Detector.firstCheck(incomplete("s1", job("1", "Backend Engineer")));
+        assertEquals(false, partial.state().baselined());
+
+        Detection complete = Detector.check(partial.state(), full("s2", job("1", "Backend Engineer"), job("2", "Data Engineer")));
+        assertEquals(List.of("greenhouse:riskified:2"), jobIds(complete.events()));
+        assertInstanceOf(JobDiscovered.class, complete.events().getFirst());
+        assertEquals(true, complete.state().baselined());
+
+        Detection later = Detector.check(complete.state(), incomplete("s3", job("3", "Platform Engineer")));
+        assertInstanceOf(JobPosted.class, later.events().getFirst());
+        assertEquals(true, later.state().baselined());
+    }
+
+    @Test
+    void a_missing_site_date_hashes_differently_from_any_date() {
+        BoardState previous = Detector.firstCheck(full("s1")).state();
+        var dated = new BoardSnapshot.Job("2026-12-29", job("1", "Backend Engineer").facts());
+        var undated = new BoardSnapshot.Job(null, job("1", "Backend Engineer").facts());
+
+        assertNotEquals(Detector.check(previous, full("s2", dated)).events().getFirst().eventId(),
+                Detector.check(previous, full("s2", undated)).events().getFirst().eventId());
+    }
+
+    @Test
     void unchanged_marker_cannot_be_a_first_check() {
         assertThrows(IllegalArgumentException.class,
                 () -> Detector.firstCheck(new BoardSnapshot.Unchanged("s1", BOARD, NINE_FORTY, "s0")));
@@ -126,6 +151,10 @@ class DetectorTest {
 
     private static BoardSnapshot.Full full(String snapshotId, BoardSnapshot.Job... jobs) {
         return new BoardSnapshot.Full(snapshotId, BOARD, "riskified", NINE_FORTY, true, List.of(jobs));
+    }
+
+    private static BoardSnapshot.Full incomplete(String snapshotId, BoardSnapshot.Job... jobs) {
+        return new BoardSnapshot.Full(snapshotId, BOARD, "riskified", NINE_FORTY, false, List.of(jobs));
     }
 
     private static BoardSnapshot.Job job(String siteJobId, String title) {

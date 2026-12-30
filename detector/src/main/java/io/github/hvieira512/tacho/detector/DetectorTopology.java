@@ -70,17 +70,29 @@ public final class DetectorTopology {
 
         @Override
         public void process(Record<String, byte[]> record) {
+            BoardSnapshot snapshot;
+            try {
+                snapshot = MAPPER.readValue(record.value(), BoardSnapshot.class);
+            } catch (JacksonException | IllegalArgumentException e) {
+                deadLetter(record, "unreadable snapshot: " + e.getMessage());
+                return;
+            }
+            // The key decides the partition, and so which store holds the board; a mismatch would split its state.
+            if (!snapshot.boardId().equals(record.key())) {
+                deadLetter(record, "key " + record.key() + " is not the snapshot's boardId " + snapshot.boardId());
+                return;
+            }
+
+            // Read outside the try on purpose: a stored state we can't read is our bug, not the snapshot's, and must stop
+            // the detector instead of quietly dead-lettering every snapshot of the board.
+            byte[] stored = states.get(snapshot.boardId());
+            BoardState previous = stored == null ? null : MAPPER.readValue(stored, BoardState.class);
+
             Detection detection;
             try {
-                BoardSnapshot snapshot = MAPPER.readValue(record.value(), BoardSnapshot.class);
-                byte[] previous = states.get(snapshot.boardId());
-                detection = previous == null
-                        ? Detector.firstCheck(snapshot)
-                        : Detector.check(MAPPER.readValue(previous, BoardState.class), snapshot);
-            } catch (JacksonException | IllegalArgumentException e) {
-                LOG.warn("Snapshot with key {} sent to {}: {}", record.key(), DEAD_LETTERS, e.getMessage());
-                record.headers().add(ERROR_HEADER, String.valueOf(e.getMessage()).getBytes(StandardCharsets.UTF_8));
-                context.forward(record, DEAD_LETTERS);
+                detection = previous == null ? Detector.firstCheck(snapshot) : Detector.check(previous, snapshot);
+            } catch (IllegalArgumentException e) {
+                deadLetter(record, "rejected snapshot: " + e.getMessage());
                 return;
             }
 
@@ -89,6 +101,12 @@ public final class DetectorTopology {
             for (JobEvent event : detection.events()) {
                 context.forward(new Record<>(event.jobId(), MAPPER.writeValueAsBytes(event), record.timestamp()), EVENTS);
             }
+        }
+
+        private void deadLetter(Record<String, byte[]> record, String reason) {
+            LOG.warn("Snapshot with key {} sent to {}: {}", record.key(), DEAD_LETTERS, reason);
+            record.headers().add(ERROR_HEADER, reason.getBytes(StandardCharsets.UTF_8));
+            context.forward(record, DEAD_LETTERS);
         }
     }
 }

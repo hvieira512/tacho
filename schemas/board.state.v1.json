@@ -6,6 +6,7 @@
   "required": ["boardId", "jobIds"],
   "properties": {
     "boardId": { "type": "string", "minLength": 1 },
+    "baselined": { "type": "boolean", "description": "A complete snapshot has been seen, so a job id not yet in jobIds is really new and is posted. Until then new ids are discovered, because an incomplete list may have left old jobs out. Missing means false." },
     "jobIds": {
       "type": "array",
       "description": "Every job id ever seen on this board, sorted. A job that vanishes stays here, so it is never posted twice.",

@@ -3,6 +3,7 @@ package io.github.hvieira512.tacho.detector;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.github.hvieira512.tacho.events.BoardState;
@@ -18,6 +19,7 @@ import org.apache.kafka.streams.StreamsConfig;
 import org.apache.kafka.streams.TestInputTopic;
 import org.apache.kafka.streams.TestOutputTopic;
 import org.apache.kafka.streams.TopologyTestDriver;
+import org.apache.kafka.streams.errors.StreamsException;
 import org.apache.kafka.streams.state.KeyValueStore;
 import org.apache.kafka.streams.test.TestRecord;
 import org.junit.jupiter.api.AfterEach;
@@ -111,6 +113,25 @@ class DetectorTopologyTest {
         snapshots.pipeInput(BOARD, (byte[]) null);
 
         assertEquals(BOARD, deadLetters.readRecord().key());
+    }
+
+    @Test
+    void a_snapshot_keyed_by_another_board_goes_to_the_dead_letter_topic() throws IOException {
+        snapshots.pipeInput("greenhouse:other", sample("board.snapshot.v1.full.json"));
+
+        TestRecord<String, byte[]> dead = deadLetters.readRecord();
+        assertTrue(new String(dead.headers().lastHeader(DetectorTopology.ERROR_HEADER).value(), StandardCharsets.UTF_8)
+                .contains("not the snapshot's boardId"));
+        assertTrue(events.isEmpty());
+    }
+
+    @Test
+    void a_stored_state_that_cannot_be_read_stops_the_detector_instead_of_dead_lettering() throws IOException {
+        driver.<String, byte[]>getKeyValueStore(DetectorTopology.STATES).put(BOARD, "{broken".getBytes(StandardCharsets.UTF_8));
+        byte[] snapshot = sample("board.snapshot.v1.full.json");
+
+        assertThrows(StreamsException.class, () -> snapshots.pipeInput(BOARD, snapshot));
+        assertTrue(deadLetters.isEmpty());
     }
 
     @Test

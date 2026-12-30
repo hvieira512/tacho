@@ -23,6 +23,9 @@ public final class Detector {
     /** Every event milestone 1 writes is a job's first. */
     private static final int FIRST_VERSION = 1;
 
+    // Can't be a real date, so a job without one never hashes like a job with one.
+    private static final String NO_SOURCE_DATE = "\u0000null";
+
     private Detector() {}
 
     /** The events a snapshot gives, and what to remember about the board afterwards. */
@@ -35,6 +38,8 @@ public final class Detector {
 
     /**
      * A board's very first check: every job on it is discovered, not posted, because nobody knows when it went up.
+     * Until a complete snapshot has been seen, later checks keep discovering, since an incomplete list may have left
+     * old jobs out.
      *
      * @throws IllegalArgumentException for an unchanged marker, which says nothing about a board never seen, or a
      *     full snapshot without its company
@@ -43,11 +48,12 @@ public final class Detector {
         if (!(snapshot instanceof BoardSnapshot.Full full)) {
             throw new IllegalArgumentException("board " + snapshot.boardId() + " has never been checked, so an unchanged marker can't be read");
         }
-        return detect(new BoardState(full.boardId(), List.of()), full, true);
+        return detect(new BoardState(full.boardId(), false, List.of()), full);
     }
 
     /**
-     * Any later check: a job id never seen on the board before is posted. An unchanged marker gives nothing.
+     * Any later check: a job id never seen on the board before is posted, or discovered while the board has no
+     * complete baseline yet. An unchanged marker gives nothing.
      *
      * @throws IllegalArgumentException if the snapshot is for another board, or is full but has no company
      */
@@ -57,11 +63,11 @@ public final class Detector {
         }
         return switch (snapshot) {
             case BoardSnapshot.Unchanged unchanged -> new Detection(List.of(), previous);
-            case BoardSnapshot.Full full -> detect(previous, full, false);
+            case BoardSnapshot.Full full -> detect(previous, full);
         };
     }
 
-    private static Detection detect(BoardState previous, BoardSnapshot.Full snapshot, boolean firstCheck) {
+    private static Detection detect(BoardState previous, BoardSnapshot.Full snapshot) {
         if (snapshot.companyId() == null) {
             throw new IllegalArgumentException("full snapshot " + snapshot.snapshotId() + " has no companyId");
         }
@@ -70,15 +76,15 @@ public final class Detector {
         for (BoardSnapshot.Job job : snapshot.jobs()) {
             String jobId = snapshot.boardId() + ":" + job.facts().siteJobId();
             if (seen.add(jobId)) {
-                events.add(event(firstCheck, jobId, snapshot, job));
+                events.add(event(!previous.baselined(), jobId, snapshot, job));
             }
         }
-        return new Detection(events, new BoardState(snapshot.boardId(), List.copyOf(seen)));
+        return new Detection(events, new BoardState(snapshot.boardId(), previous.baselined() || snapshot.complete(), List.copyOf(seen)));
     }
 
-    private static JobEvent event(boolean firstCheck, String jobId, BoardSnapshot.Full snapshot, BoardSnapshot.Job job) {
-        String eventId = eventId(firstCheck ? "job.discovered" : "job.posted", jobId, snapshot.snapshotId(), job);
-        return firstCheck
+    private static JobEvent event(boolean discovered, String jobId, BoardSnapshot.Full snapshot, BoardSnapshot.Job job) {
+        String eventId = eventId(discovered ? "job.discovered" : "job.posted", jobId, snapshot.snapshotId(), job);
+        return discovered
                 ? new JobDiscovered(eventId, jobId, snapshot.boardId(), snapshot.companyId(), snapshot.snapshotId(),
                         FIRST_VERSION, snapshot.takenAt(), job.sourceDate(), job.facts())
                 : new JobPosted(eventId, jobId, snapshot.boardId(), snapshot.companyId(), snapshot.snapshotId(),
@@ -93,7 +99,7 @@ public final class Detector {
         var facts = job.facts();
         List<String> parts = new ArrayList<>(List.of(
                 jobId, type, snapshotId,
-                job.sourceDate() == null ? "" : job.sourceDate(),
+                job.sourceDate() == null ? NO_SOURCE_DATE : job.sourceDate(),
                 facts.siteJobId(), facts.title(), facts.url(), facts.workMode().wireName(),
                 facts.descriptionFingerprint(),
                 String.valueOf(facts.locations().size())));

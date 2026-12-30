@@ -1,0 +1,32 @@
+{
+  "example:example-co:1": {
+    "jobId": "example:example-co:1",
+    "title": "Backend Engineer (fake job)",
+    "companyName": "Example Co",
+    "url": "https://example.com/jobs/1",
+    "locations": ["Lisboa", "Porto"],
+    "workMode": "hybrid",
+    "postedAt": "2026-12-28T09:30:00Z",
+    "status": "open",
+    "closedAt": null,
+    "timeline": [
+      { "type": "job.posted", "at": "2026-12-28T09:40:00Z", "version": 1, "summary": "posted" }
+    ]
+  },
+  "example:example-co:4": {
+    "jobId": "example:example-co:4",
+    "title": "Senior Data Engineer (fake job)",
+    "companyName": "Example Co",
+    "url": "https://example.com/jobs/4",
+    "locations": ["Braga"],
+    "workMode": "onsite",
+    "postedAt": "2026-10-01T08:00:00Z",
+    "status": "closed",
+    "closedAt": "2026-12-15T14:20:00Z",
+    "timeline": [
+      { "type": "job.posted", "at": "2026-10-01T08:10:00Z", "version": 1, "summary": "posted" },
+      { "type": "job.changed", "at": "2026-11-03T23:30:00Z", "version": 2, "summary": "title changed" },
+      { "type": "job.closed", "at": "2026-12-15T14:20:00Z", "version": 3, "summary": "closed: vanished" }
+    ]
+  }
+}

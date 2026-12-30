@@ -101,13 +101,41 @@ export default function AlertsToggle() {
     }
   }
 
+  async function turnOff() {
+    setState({ status: 'working' })
+    try {
+      const subscription = await (await registration())?.pushManager.getSubscription()
+      if (subscription) {
+        // The browser first, so no push reaches the phone even if the server can't be told.
+        await subscription.unsubscribe()
+        const response = await fetch('/api/push-subscription', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint: subscription.endpoint }),
+        })
+        if (!response.ok) throw new Error(`DELETE /api/push-subscription: ${response.status}`)
+      }
+      setState({ status: 'off' })
+    } catch (error) {
+      console.error(error)
+      setState({ status: 'error', why: "Couldn't turn alerts off. Try again in a moment." })
+    }
+  }
+
   switch (state.status) {
     case 'checking':
       return null
     case 'unavailable':
       return <p className="alerts">{state.why}</p>
     case 'on':
-      return <p className="alerts">Alerts are on for this phone.</p>
+      return (
+        <p className="alerts">
+          Alerts are on for this phone.{' '}
+          <button type="button" onClick={turnOff}>
+            Turn off alerts on this phone
+          </button>
+        </p>
+      )
     case 'off':
     case 'working':
     case 'error':

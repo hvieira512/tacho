@@ -24,6 +24,7 @@ const KEY_BYTES = new Uint8Array([1, 2, 3]).buffer
 // A phone with the installed app: a service worker whose push manager has `existing` as its subscription.
 function installedApp(existing: { key: ArrayBuffer } | null) {
   const subscription = {
+    endpoint: SUBSCRIPTION.endpoint,
     toJSON: () => SUBSCRIPTION,
     options: { applicationServerKey: existing?.key ?? null },
     unsubscribe: vi.fn().mockResolvedValue(true),
@@ -100,4 +101,20 @@ test('explains that alerts need the key at build time', async () => {
   render(<AlertsToggle />)
 
   expect(await screen.findByText('Alerts need VAPID_PUBLIC_KEY in .env when the app is built.')).toBeTruthy()
+})
+
+test('turns alerts off in the browser and on the server', async () => {
+  const { pushManager, fetch } = installedApp({ key: KEY_BYTES })
+  render(<AlertsToggle />)
+
+  fireEvent.click(await screen.findByRole('button', { name: 'Turn off alerts on this phone' }))
+
+  expect(await screen.findByRole('button', { name: 'Turn on alerts on this phone' })).toBeTruthy()
+  const subscription = await pushManager.getSubscription.mock.results[0].value
+  expect(subscription.unsubscribe).toHaveBeenCalled()
+  expect(fetch).toHaveBeenLastCalledWith('/api/push-subscription', {
+    method: 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint: SUBSCRIPTION.endpoint }),
+  })
 })

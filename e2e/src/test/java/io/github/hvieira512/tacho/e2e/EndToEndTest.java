@@ -1,8 +1,12 @@
 package io.github.hvieira512.tacho.e2e;
 
-import io.github.hvieira512.tacho.api.ApiApplication;
+import static java.nio.charset.StandardCharsets.US_ASCII;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.hvieira512.tacho.alerts.AlertsApplication;
+import io.github.hvieira512.tacho.api.ApiApplication;
 
 import io.github.hvieira512.tacho.detector.DetectorApplication;
 import io.github.hvieira512.tacho.events.CloseReason;
@@ -22,11 +26,15 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Files;
+import java.security.KeyPair;
+import java.security.Signature;
+import java.security.interfaces.ECPublicKey;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +66,7 @@ import org.testcontainers.lifecycle.Startables;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * The whole of milestone 1 at once: poller, detector, projector and API, each its own Spring application as in
@@ -65,7 +74,8 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code GET /api/jobs}, and the test measures the pipeline: from the board's answer with the new job to the API
  * listing it. The 15-minute gate is the poll interval plus its jitter plus this measured time.
  *
- * <p>Milestone 2's gate is here too: a rebuild from {@code job.events} alone matches the live tables.
+ * <p>Milestone 2's gate is here too: a rebuild from {@code job.events} alone matches the live tables. And milestone
+ * 3's chain: a matching job on the board ends as one encrypted push at a fake push service, through the alerts program.
  */
 class EndToEndTest {
 
@@ -84,15 +94,24 @@ class EndToEndTest {
     /** When the board first answered with the new job in its list, i.e. when a poller read could pick it up. */
     private static final AtomicLong FIRST_SERVED_NEW_JOB = new AtomicLong();
     private static final long NEW_JOB_ID = 4000000002L;
+    /** The profile's only title keyword: the other tests' jobs never match, so only this test's job alerts. */
+    private static final String ALERT_KEYWORD = "kotlin";
+    private static final Duration MERGE_WINDOW = Duration.ofMinutes(1);
+    private static final Base64.Encoder B64 = Base64.getUrlEncoder().withoutPadding();
+    private static FakePushService pushService;
+    private static final KeyPair VAPID = FakePushService.p256();
 
     private static final List<ConfigurableApplicationContext> APPS = new ArrayList<>();
     private static String api;
     private static Thread projector;
+    private static Thread alerts;
     /** Why the projector's thread ended, if it did; checked while waiting, so a crash fails fast and says why. */
     private static final AtomicReference<Throwable> PROJECTOR_FAILED = new AtomicReference<>();
 
     @BeforeAll
     static void startEverything() throws Exception {
+        // First: the alerts program's HTTP client takes the JVM's proxy and TLS defaults when it is built.
+        pushService = new FakePushService();
         Startables.deepStart(KAFKA, POSTGRES).join();
         Flyway.configure()
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
@@ -147,6 +166,22 @@ class EndToEndTest {
         projector.setDaemon(true);
         projector.setUncaughtExceptionHandler((thread, e) -> PROJECTOR_FAILED.set(e));
         projector.start();
+        // Settings and the phone, through the API as the web app does them, before any job is on the board.
+        alertOnlyOnTheKeyword();
+        post("/api/push-subscription", pushService.subscription("e2e-phone"));
+        alerts = new Thread(() -> AlertsApplication.main(new String[] {
+                "--spring.main.web-application-type=none",
+                "--spring.datasource.url=" + postgres,
+                "--spring.datasource.username=tacho_alerts",
+                "--spring.datasource.password=alerts-e2e",
+                "--kafka.bootstrap-servers=" + kafka,
+                "--vapid.public-key=" + B64.encodeToString(FakePushService.uncompressed((ECPublicKey) VAPID.getPublic())),
+                "--vapid.private-key=" + B64.encodeToString(VAPID.getPrivate().getEncoded()),
+                "--tacho.alerts.send-every=PT1S"}), "alerts");
+        alerts.setDaemon(true);
+        alerts.start();
+        // Its first start begins at the newest event of every partition, so it must be running before the poller.
+        awaitCount("select count(*) from me.alert_offset", 6, BOUND);
         APPS.add(new SpringApplicationBuilder(PollerApplication.class, FakeBoard.class).run(
                 "--spring.main.web-application-type=none",
                 "--spring.main.allow-bean-definition-overriding=true",
@@ -163,7 +198,10 @@ class EndToEndTest {
         // Interrupting its poll ends the loop, and main then closes the projector's context.
         projector.interrupt();
         projector.join(Duration.ofSeconds(10));
+        alerts.interrupt();
+        alerts.join(Duration.ofSeconds(10));
         GREENHOUSE.close();
+        pushService.close();
     }
 
     @Test
@@ -223,6 +261,116 @@ class EndToEndTest {
         }
         var mismatch = assertThrows(IllegalStateException.class, EndToEndTest::rebuild);
         assertTrue(mismatch.getMessage().contains("edited by hand"), mismatch.getMessage());
+    }
+
+    @Test
+    void aMatchingJobOnTheBoardEndsAsOnePushOnThePhone() throws Exception {
+        long matching = 4000000004L;
+        long other = 4000000005L;
+        awaitApi(jobs -> jobs.contains(BOARD + ":4000000001"), Duration.ofSeconds(120));
+        int before = pushService.requests.size();
+
+        long added = System.nanoTime();
+        // Both in the same board answer: one fits the profile, the other doesn't.
+        JOBS.addAll(List.of(job(matching, "Kotlin Engineer"), job(other, "Office Manager")));
+        RecordedRequest push = awaitPush(before, BOUND.plus(MERGE_WINDOW));
+        long pushed = System.nanoTime();
+        System.out.printf("E2E M3: added to board -> push at the push service: %d ms (a merge window of %d s included)%n",
+                Duration.ofNanos(pushed - added).toMillis(), MERGE_WINDOW.toSeconds());
+        // The other job went through the whole chain too, so its silence means something.
+        awaitApi(jobs -> jobs.contains(BOARD + ":" + other), BOUND);
+
+        assertEquals("POST", push.getMethod());
+        assertEquals("/fcm/send/e2e-phone", push.getUrl().encodedPath());
+        assertEquals("aes128gcm", push.getHeaders().get("Content-Encoding"));
+        assertVapid(push.getHeaders().get("Authorization"));
+        // Every fake board answers with the same list, so the job is new on each Greenhouse board: one push counts them.
+        long boards = count("select count(*) from read.job where job_id like '%:" + matching + "'");
+        assertTrue(boards > 1, "boards: " + boards);
+        JsonNode payload = JSON.readTree(pushService.decrypt(push.getBody().toByteArray()));
+        assertEquals(boards + " new matching jobs", payload.get("title").asString());
+        assertEquals("Newest: Kotlin Engineer", payload.get("body").asString());
+        assertEquals("/", payload.get("url").asString());
+
+        // Nothing else comes: not the other job, not the same one again, within another whole merge window.
+        Thread.sleep(MERGE_WINDOW.plusSeconds(5));
+        assertEquals(List.of(push), pushService.requests.stream()
+                .skip(before).filter(r -> !r.getMethod().equals("CONNECT")).toList());
+        assertEquals(boards, count("select count(*) from me.alert_sent"));
+        assertEquals(boards, count("select count(*) from me.alert_sent where job_id like '%:" + matching + "'"));
+        assertEquals(0, count("select count(*) from me.alert_pending"));
+    }
+
+    /** VAPID: a JWT for the push service's origin, signed with Tacho's key, followed by that key's public half. */
+    private static void assertVapid(String authorization) throws Exception {
+        String publicKey = B64.encodeToString(FakePushService.uncompressed((ECPublicKey) VAPID.getPublic()));
+        assertTrue(authorization.startsWith("vapid t=") && authorization.endsWith(", k=" + publicKey), authorization);
+        String[] jwt = authorization.substring("vapid t=".length(), authorization.indexOf(',')).split("\\.");
+        JsonNode claims = JSON.readTree(Base64.getUrlDecoder().decode(jwt[1]));
+        assertEquals("https://" + FakePushService.HOST, claims.get("aud").asString());
+        // ES256 signs r and s side by side, which the JDK calls the P1363 format.
+        var verifier = Signature.getInstance("SHA256withECDSAinP1363Format");
+        verifier.initVerify(VAPID.getPublic());
+        verifier.update((jwt[0] + "." + jwt[1]).getBytes(US_ASCII));
+        assertTrue(verifier.verify(Base64.getUrlDecoder().decode(jwt[2])), "VAPID signature");
+    }
+
+    /** The first push after {@code before} requests, failing fast if the alerts program stopped. */
+    private static RecordedRequest awaitPush(int before, Duration timeout) throws Exception {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (System.nanoTime() < deadline) {
+            if (!alerts.isAlive()) {
+                throw new AssertionError("the alerts program stopped; its log says why");
+            }
+            var push = pushService.requests.stream().skip(before).filter(r -> r.getMethod().equals("POST")).findFirst();
+            if (push.isPresent()) {
+                return push.get();
+            }
+            Thread.sleep(100);
+        }
+        throw new AssertionError("no push within " + timeout);
+    }
+
+    /**
+     * The profile the web app's Settings would save: only {@link #ALERT_KEYWORD} in titles, a one-minute merge window,
+     * and no quiet hours (start equal to end), so the push never depends on the hour the test runs at.
+     */
+    private static void alertOnlyOnTheKeyword() throws Exception {
+        HttpClient http = HttpClient.newHttpClient();
+        var profile = (ObjectNode) JSON.readTree(http.send(
+                HttpRequest.newBuilder(URI.create(api + "/api/profile")).build(), HttpResponse.BodyHandlers.ofString()).body());
+        profile.putArray("titleKeywords").add(ALERT_KEYWORD);
+        profile.putObject("quietHours").put("start", "00:00").put("end", "00:00");
+        profile.put("mergeWindowMinutes", MERGE_WINDOW.toMinutes());
+        var response = http.send(HttpRequest.newBuilder(URI.create(api + "/api/profile"))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(profile.toString())).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+    }
+
+    private static void post(String path, String json) throws Exception {
+        var response = HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(api + path))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(204, response.statusCode(), response.body());
+    }
+
+    private static long count(String sql) throws Exception {
+        try (var db = owner()) {
+            var rs = db.createStatement().executeQuery(sql);
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+
+    private static void awaitCount(String sql, long expected, Duration timeout) throws Exception {
+        long deadline = System.nanoTime() + timeout.toNanos();
+        while (count(sql) != expected) {
+            if (System.nanoTime() > deadline) {
+                throw new AssertionError(sql + " did not reach " + expected + " within " + timeout);
+            }
+            Thread.sleep(100);
+        }
     }
 
     /** The projector started as {@code java -jar projector.jar rebuild} would be, as its own Spring application. */

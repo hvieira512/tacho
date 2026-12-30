@@ -49,3 +49,45 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 **Why.** Fail fast at the boundary instead of a null three programs later. Checking `type` waits until a topic carries more than one event type (milestone 2), when reading dispatches on it anyway.
 
 **Rejected.** Validating every message against its JSON Schema at runtime: slower, and the records already enforce what the code relies on.
+
+## 2026-12-30: Full snapshots carry the company
+
+**Decision.** `board.snapshot.v1` gains an optional `companyId` on full snapshots. The poller fills it from its board list; the detector copies it into each event and sends a full snapshot without it to the dead-letter topic.
+
+**Why.** Every job event names its company, and only `ref.board` knows which company a board belongs to. The poller already reads that table, so the snapshot is the natural place: the detector stays a pure function of what it reads from Kafka. The field is optional only because version 1 was already published and the rule is to add optional fields only.
+
+**Rejected.** The detector looking companies up in PostgreSQL: a database connection, a role and a second source of truth for a program that otherwise only speaks Kafka. Deriving it from the board id: `teamtailor:criticaltechworks` belongs to `critical-techworks`, so the two don't always match.
+
+## 2026-12-30: The detector remembers every job id a board ever had
+
+**Decision.** The detector's state per board (`board.state.v1`) is the sorted list of every job id seen on it. A job that vanishes stays in the list.
+
+**Why.** Milestone 1 only posts and discovers. Keeping vanished jobs means one that disappears for a check and comes back is not posted a second time; milestone 2 turns that case into `job.reopened` and adds what it needs for closing (last seen, facts) to the state then.
+
+**Rejected.** Storing each job's facts now: nothing reads them until changes are detected in milestone 2.
+
+## 2026-12-30: An "unchanged" marker for a board never seen is a dead letter
+
+**Decision.** If the first snapshot the detector ever gets for a board is an "unchanged" marker, it goes to `dlq.board.snapshots` instead of being treated as an empty board.
+
+**Why.** The marker says "same as before", and there is no before. Treating it as an empty board would make every job on the next full snapshot look newly posted, and alert for all of them. The poller sends a full snapshot at least daily and after every restart, so the board catches up on its own.
+
+## 2026-12-30: Event ids hash a length-prefixed list of the event's content
+
+**Decision.** `eventId` is `sha256:` plus the SHA-256 (hex) of job id, type, snapshot id, site date and each fact, each written as `length:value;`. Built in `domain` with the JDK only.
+
+**Why.** The same event computed twice, after a retry or a replay, gets the same id, so readers can drop repeats. Length prefixes mean no title or link, whatever characters it holds, can make two different events hash the same text. Hashing JSON would need Jackson in `domain`, and JSON key order is not something to bet ids on.
+
+## 2026-12-30: `job.events` carries two event types from milestone 1
+
+**Decision.** `job.posted` and `job.discovered` share `job.events`, as the domain doc says. They share a sealed `JobEvent` interface in `events`, used for writing. Reading the topic by `type` is left to its first reader, the projector.
+
+**Why.** This updates the earlier entry that said each topic carries one kind of message until milestone 2: `job.discovered` arrives with the detector. The detector only writes events, so dispatching on `type` when reading belongs with the code that reads.
+
+## 2026-12-30: The detector's topology works on bytes and reads JSON itself
+
+**Decision.** The Kafka Streams topology reads and writes raw bytes, and the processor turns them into records with Jackson inside a `try`. A snapshot that can't be read, or that the rule rejects, is forwarded unchanged to `dlq.board.snapshots` with the reason in a `tacho.error` header.
+
+**Why.** One `try` around reading and deciding covers both kinds of bad snapshot, keeps the original bytes for the dead letter, and needs no custom serde or exception handler. Both sinks hang off the one processor, which picks one by name.
+
+**Rejected.** A `DeserializationExceptionHandler`: it catches only unreadable bytes, not snapshots the rule rejects, and would need its own producer for the dead letter.

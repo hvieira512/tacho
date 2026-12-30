@@ -1,0 +1,9 @@
+{
+  "boardId": "greenhouse:riskified",
+  "baselined": true,
+  "jobIds": [
+    "greenhouse:riskified:4253389005",
+    "greenhouse:riskified:4253391120",
+    "greenhouse:riskified:4253399871"
+  ]
+}

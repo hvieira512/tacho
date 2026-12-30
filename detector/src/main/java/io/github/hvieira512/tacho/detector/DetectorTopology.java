@@ -37,7 +37,8 @@ public final class DetectorTopology {
     static final String STATES = "board-state";
     static final String ERROR_HEADER = "tacho.error";
 
-    // A board's state lists every job id it ever had; the changelog must take as much as a snapshot can.
+    // A board's state lists every job id it ever had and each job's last facts (about 400 bytes a job); the changelog
+    // must take as much as a snapshot can.
     private static final String EIGHT_MB = String.valueOf(8 * 1024 * 1024);
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
 

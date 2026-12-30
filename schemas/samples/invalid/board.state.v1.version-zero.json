@@ -1,0 +1,17 @@
+{
+  "boardId": "greenhouse:riskified",
+  "jobIds": ["greenhouse:riskified:4253391120"],
+  "jobs": {
+    "greenhouse:riskified:4253391120": {
+      "version": 0,
+      "facts": {
+        "siteJobId": "4253391120",
+        "title": "Data Engineer",
+        "url": "https://job-boards.greenhouse.io/riskified/jobs/4253391120",
+        "locations": [],
+        "workMode": "remote",
+        "descriptionFingerprint": "sha256:3e8a5c0d71f2b946"
+      }
+    }
+  }
+}

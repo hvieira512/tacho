@@ -13,13 +13,17 @@
         "siteJobId": "4253389005",
         "title": "Senior Backend Engineer",
         "url": "https://job-boards.greenhouse.io/riskified/jobs/4253389005",
-        "locations": ["Lisbon, Portugal"],
+        "locations": [
+          "Lisbon, Portugal"
+        ],
         "workMode": "hybrid",
         "descriptionFingerprint": "sha256:9b2e7d41c0a3f685"
-      }
+      },
+      "status": "open",
+      "lastSeenAt": "2026-12-30T09:40:00Z"
     },
     "greenhouse:riskified:4253391120": {
-      "version": 1,
+      "version": 2,
       "facts": {
         "siteJobId": "4253391120",
         "title": "Data Engineer",
@@ -27,7 +31,12 @@
         "locations": [],
         "workMode": "remote",
         "descriptionFingerprint": "sha256:3e8a5c0d71f2b946"
-      }
+      },
+      "status": "closed",
+      "lastSeenAt": "2026-12-30T07:10:00Z",
+      "firstMissingAt": "2026-12-30T07:20:00Z"
     }
-  }
+  },
+  "companyId": "riskified",
+  "lastCompleteSnapshotId": "8f3a2c1e-6b4d-4e5f-9a7b-1c2d3e4f5a6b"
 }

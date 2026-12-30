@@ -3,31 +3,113 @@
   "title": "board.state, version 1",
   "description": "What the detector remembers about one board between snapshots. Stored in a Kafka Streams state store, whose changelog topic outlives any one version of the detector, so it is a contract like any message. Unknown properties are allowed so fields can be added without breaking old readers.",
   "type": "object",
-  "required": ["boardId", "jobIds"],
+  "required": [
+    "boardId",
+    "jobIds"
+  ],
   "properties": {
-    "boardId": { "type": "string", "minLength": 1 },
-    "baselined": { "type": "boolean", "description": "A complete snapshot has been seen, so a job id not yet in jobIds is really new and is posted. Until then new ids are discovered, because an incomplete list may have left old jobs out. Missing means false." },
+    "boardId": {
+      "type": "string",
+      "minLength": 1
+    },
+    "baselined": {
+      "type": "boolean",
+      "description": "A complete snapshot has been seen, so a job id not yet in jobIds is really new and is posted. Until then new ids are discovered, because an incomplete list may have left old jobs out. Missing means false."
+    },
     "jobIds": {
       "type": "array",
       "description": "Every job id ever seen on this board, sorted. A job that vanishes stays here, so it is never posted twice.",
-      "items": { "type": "string", "minLength": 1 },
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
       "uniqueItems": true
     },
     "jobs": {
       "type": "object",
       "description": "Job id to what the detector last wrote about that job: the version of its latest event and its facts as of that event, so the next snapshot can be compared with them. Every key is also in jobIds. Missing in states written before facts were kept; a job id without an entry takes the facts of the next snapshot that lists it as its baseline, and that comparison gives no event.",
-      "propertyNames": { "minLength": 1 },
-      "additionalProperties": { "$ref": "#/$defs/knownJob" }
+      "propertyNames": {
+        "minLength": 1
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/knownJob"
+      }
+    },
+    "companyId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The board's company, from the last complete snapshot, so a close confirmed by an unchanged marker can name it. Missing until a complete snapshot has been seen."
+    },
+    "lastCompleteSnapshotId": {
+      "type": "string",
+      "minLength": 1,
+      "description": "The last complete full snapshot. An unchanged marker that points at it is a complete check with the same list, at the marker's time; one that points anywhere else is ignored. Missing until a complete snapshot has been seen."
+    },
+    "heldSince": {
+      "type": "string",
+      "format": "date-time",
+      "description": "The 30% guard is holding closes back: at least 5 jobs and more than 30% of the open ones went missing at once, and the same jobs have been missing since this time. Once that lasts an hour of complete checks, they close. Missing when the guard isn't holding."
     }
   },
   "$defs": {
     "knownJob": {
       "type": "object",
-      "required": ["version", "facts"],
+      "required": [
+        "version",
+        "facts"
+      ],
       "properties": {
-        "version": { "type": "integer", "minimum": 1, "description": "The version of the job's latest event. Only goes up." },
-        "facts": { "$ref": "job.facts.v1.json" }
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The version of the job's latest event. Only goes up."
+        },
+        "facts": {
+          "$ref": "job.facts.v1.json"
+        },
+        "status": {
+          "enum": [
+            "open",
+            "closed"
+          ],
+          "description": "Missing means open: states written before closes were kept had only open jobs."
+        },
+        "lastSeenAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The fetch time of the last snapshot that listed the job. Missing in states written before it was kept; such a job is never closed until it is seen again, since its close couldn't say when it was last there."
+        },
+        "firstMissingAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "The fetch time of the first complete check without the job since it was last seen. Missing while the job is listed. A job closes once this is an hour old at a complete check, which takes at least two of them."
+        }
+      },
+      "dependentRequired": {
+        "firstMissingAt": [
+          "lastSeenAt"
+        ]
+      },
+      "if": {
+        "properties": {
+          "status": {
+            "const": "closed"
+          }
+        },
+        "required": [
+          "status"
+        ]
+      },
+      "then": {
+        "required": [
+          "firstMissingAt"
+        ]
       }
     }
+  },
+  "dependentRequired": {
+    "lastCompleteSnapshotId": [
+      "companyId"
+    ]
   }
 }

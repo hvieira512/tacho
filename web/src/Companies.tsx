@@ -54,6 +54,8 @@ export default function Companies() {
         )
       } else if (result.status === 'conflict') {
         setMessage('Your settings were changed elsewhere meanwhile, so nothing was saved. Reloaded; try again.')
+        // Loading hides the stale switches, so a second click can't save on the old version.
+        setState({ status: 'loading' })
         setLoads((n) => n + 1)
       } else {
         setMessage("Couldn't save: the server refused the change.")

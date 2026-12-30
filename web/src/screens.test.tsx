@@ -143,8 +143,11 @@ test('Companies lists counts, and muting saves the profile with the company adde
 
 test('Companies reloads and says so when the profile was saved elsewhere', async () => {
   serve({
-    'GET /api/companies': [Response.json(companies), Response.json(companies)],
-    'GET /api/profile': [Response.json(profile), Response.json({ ...profile, version: 5 })],
+    'GET /api/companies': [
+      Response.json(companies),
+      Response.json(companies.map((company) => ({ ...company, muted: company.id === 'example-co' }))),
+    ],
+    'GET /api/profile': [Response.json(profile), Response.json({ ...profile, version: 5, mutedCompanyIds: ['example-co'] })],
     'PUT /api/profile': [new Response(null, { status: 409 })],
   })
   open('#/companies')
@@ -152,9 +155,11 @@ test('Companies reloads and says so when the profile was saved elsewhere', async
   fireEvent.click(await screen.findByRole('checkbox', { name: 'Mute Sofico' }))
 
   expect((await screen.findByRole('alert')).textContent).toContain('changed elsewhere')
+  // What was saved elsewhere shows: Example Co muted, Sofico not.
   await waitFor(() =>
-    expect((screen.getByRole('checkbox', { name: 'Mute Sofico' }) as HTMLInputElement).checked).toBe(true),
+    expect((screen.getByRole('checkbox', { name: 'Mute Example Co' }) as HTMLInputElement).checked).toBe(true),
   )
+  expect((screen.getByRole('checkbox', { name: 'Mute Sofico' }) as HTMLInputElement).checked).toBe(false)
 })
 
 test('Settings shows the profile and saves the edited form, keeping version and muted companies', async () => {

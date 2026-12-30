@@ -120,6 +120,12 @@ class AlertsTest {
         oldEventOffset = old.offset();
         projectorPassed(old);
 
+        startAlerts();
+        // The first start saves the end of every partition at once.
+        await(() -> count("select count(*) from me.alert_offset") == 6);
+    }
+
+    private static void startAlerts() {
         alerts = new Thread(() -> AlertsApplication.main(new String[] {
                 "--spring.main.web-application-type=none",
                 "--spring.datasource.url=" + POSTGRES.getJdbcUrl(),
@@ -131,14 +137,17 @@ class AlertsTest {
                 "--tacho.alerts.send-every=PT0.2S"}), "alerts");
         alerts.setDaemon(true);
         alerts.start();
-        // The first start saves the end of every partition at once.
-        await(() -> count("select count(*) from me.alert_offset") == 6);
+    }
+
+    /** Interrupting its poll ends the loop, and main then closes its context, as a stopped container would. */
+    private static void stopAlerts() throws InterruptedException {
+        alerts.interrupt();
+        alerts.join(Duration.ofSeconds(10));
     }
 
     @AfterAll
     static void stop() throws Exception {
-        alerts.interrupt();
-        alerts.join(Duration.ofSeconds(10));
+        stopAlerts();
         PUSH_SERVICE.close();
     }
 
@@ -226,6 +235,48 @@ class AlertsTest {
     }
 
     @Test
+    void an_event_that_arrives_while_the_program_is_down_is_pushed_once_after_a_restart() throws Exception {
+        stopAlerts();
+        String jobId = BOARD + ":restart";
+        insertJob(jobId, "Backend Engineer");
+        projectorPassed(publish(posted("restart-event", jobId, "Backend Engineer")));
+
+        startAlerts();
+
+        await(() -> PUSHES.size() == 1);
+        Thread.sleep(1000);
+        assertEquals(1, PUSHES.size());
+        assertEquals(1, count("select count(*) from me.alert_sent where event_id = 'restart-event'"));
+    }
+
+    @Test
+    void a_job_the_projector_has_already_closed_never_alerts() throws Exception {
+        String jobId = BOARD + ":closed";
+        insertJob(jobId, "Backend Engineer");
+        owner.update("update read.job set status = 'closed', closed_at = now(), version = 2 where job_id = ?", jobId);
+        RecordMetadata event = publish(posted("closed-event", jobId, "Backend Engineer"));
+        projectorPassed(event);
+
+        await(() -> count("select next_offset from me.alert_offset where partition = " + event.partition()) > event.offset());
+        assertEquals(0, count("select count(*) from me.alert_pending where event_id = 'closed-event'"));
+        assertEquals(0, count("select count(*) from me.alert_sent where event_id = 'closed-event'"));
+    }
+
+    @Test
+    void a_company_muted_while_its_alert_waits_never_alerts() throws Exception {
+        owner.update("update me.profile set muted_company_ids = '{muted-co}'");
+        owner.update("""
+                insert into me.alert_pending (event_id, job_id, company_id, title, reasons, profile_version, created_at)
+                values ('muted-event', 'j', 'muted-co', 'Backend Engineer', '{}', 1, now())""");
+
+        await(() -> count("select count(*) from me.alert_pending") == 0);
+        Thread.sleep(1000);
+
+        assertEquals(List.of(), PUSHES);
+        assertEquals(0, count("select count(*) from me.alert_sent where event_id = 'muted-event'"));
+    }
+
+    @Test
     void an_alert_already_recorded_as_sent_is_never_pushed_again() throws Exception {
         // As if the alert had been sent and then, somehow, held again: alert_sent is checked before every push.
         owner.update("insert into me.alert_sent values ('sent-event', 'j', now(), '{}', 1)");
@@ -251,8 +302,8 @@ class AlertsTest {
 
     private static void holdAlert(String eventId, String jobId) {
         owner.update("""
-                insert into me.alert_pending (event_id, job_id, title, reasons, profile_version, created_at)
-                values (?, ?, 'Backend Engineer', '{}', 1, now())""", eventId, jobId);
+                insert into me.alert_pending (event_id, job_id, company_id, title, reasons, profile_version, created_at)
+                values (?, ?, 'sofico', 'Backend Engineer', '{}', 1, now())""", eventId, jobId);
     }
 
     private static void subscribe(String path) {

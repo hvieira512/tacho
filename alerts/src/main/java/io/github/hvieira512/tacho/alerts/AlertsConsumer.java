@@ -7,6 +7,7 @@ import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.InterruptException;
 import org.apache.kafka.common.errors.WakeupException;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import org.slf4j.Logger;
@@ -46,6 +47,7 @@ class AlertsConsumer {
 
     /** Blocks until {@link #stop()} is called or the thread is interrupted; throws if an event can't be handled. */
     void run() {
+        boolean interrupted = false;
         try (var consumer = new KafkaConsumer<String, String>(config)) {
             this.consumer = consumer;
             // assign, not subscribe, as the projector does: no consumer group moving partitions behind our back.
@@ -61,21 +63,36 @@ class AlertsConsumer {
             List<TopicPartition> unsaved = partitions.stream().filter(p -> !saved.containsKey(p.partition())).toList();
             partitions.stream().filter(p -> saved.containsKey(p.partition()))
                     .forEach(p -> consumer.seek(p, saved.get(p.partition())));
-            consumer.seekToEnd(unsaved);
+            // Never with an empty list: Kafka reads that as every partition, and a restart would skip what it missed.
+            if (!unsaved.isEmpty()) {
+                consumer.seekToEnd(unsaved);
+            }
             for (TopicPartition partition : unsaved) {
                 // Saved at once, so an event that lands before the first one is handled isn't skipped by a restart.
                 alerting.saveOffset(topic, partition.partition(), consumer.position(partition));
             }
-            while (!stopped) {
-                for (var record : consumer.poll(Duration.ofSeconds(1))) {
-                    if (!awaitProjector(record)) {
-                        return;
-                    }
-                    alerting.handle(record);
-                }
+            try {
+                poll(consumer);
+            } catch (WakeupException stopped) {
+                // stop() was called: every handled event is already committed with its offset.
+            } catch (InterruptException e) {
+                interrupted = true;
             }
-        } catch (WakeupException stopped) {
-            // stop() was called: every handled event is already committed with its offset.
+            // Closing talks to the broker; with the interrupt flag still set it fails and waits out its whole timeout.
+            interrupted |= Thread.interrupted();
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt();
+        }
+    }
+
+    private void poll(KafkaConsumer<String, String> consumer) {
+        while (!stopped) {
+            for (var record : consumer.poll(Duration.ofSeconds(1))) {
+                if (!awaitProjector(record)) {
+                    return;
+                }
+                alerting.handle(record);
+            }
         }
     }
 

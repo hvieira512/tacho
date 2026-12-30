@@ -56,10 +56,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/push-subscription": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn alerts on for this browser */
+        post: operations["savePushSubscription"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description Fields it doesn't list, such as expirationTime, are ignored. */
+        PushSubscription: {
+            /**
+             * Format: uri
+             * @description The push service's address for this browser; secret, since anyone holding it can push.
+             */
+            endpoint: string;
+            keys: {
+                /** @description The browser's P-256 public key, uncompressed, base64url without padding. */
+                p256dh: string;
+                /** @description The browser's 16-byte auth secret, base64url without padding. */
+                auth: string;
+            };
+        };
         /** @description The API ignores fields it doesn't know in a PUT; it never returns any. */
         Profile: {
             /** @description Goes up by one on every save. */
@@ -259,6 +290,36 @@ export interface operations {
             };
             /** @description The profile was saved elsewhere since this version was read. Read it again and redo the edit. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    savePushSubscription: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The browser's push subscription, as PushSubscription.toJSON() gives it. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PushSubscription"];
+            };
+        };
+        responses: {
+            /** @description Saved. Saving the same endpoint again replaces its keys. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The body is not a valid push subscription. */
+            400: {
                 headers: {
                     [name: string]: unknown;
                 };

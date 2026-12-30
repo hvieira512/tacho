@@ -77,8 +77,47 @@ paths:
           description: The body is not a valid profile.
         "409":
           description: The profile was saved elsewhere since this version was read. Read it again and redo the edit.
+  /api/push-subscription:
+    post:
+      operationId: savePushSubscription
+      summary: Turn alerts on for this browser
+      requestBody:
+        required: true
+        description: The browser's push subscription, as PushSubscription.toJSON() gives it.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PushSubscription"
+      responses:
+        "204":
+          description: Saved. Saving the same endpoint again replaces its keys.
+        "400":
+          description: The body is not a valid push subscription.
 components:
   schemas:
+    PushSubscription:
+      type: object
+      description: Fields it doesn't list, such as expirationTime, are ignored.
+      required: [endpoint, keys]
+      properties:
+        endpoint:
+          type: string
+          format: uri
+          maxLength: 2048
+          pattern: "^https://"
+          description: The push service's address for this browser; secret, since anyone holding it can push.
+        keys:
+          type: object
+          required: [p256dh, auth]
+          properties:
+            p256dh:
+              type: string
+              pattern: "^[A-Za-z0-9_-]{87}$"
+              description: The browser's P-256 public key, uncompressed, base64url without padding.
+            auth:
+              type: string
+              pattern: "^[A-Za-z0-9_-]{22}$"
+              description: The browser's 16-byte auth secret, base64url without padding.
     Profile:
       type: object
       additionalProperties: false

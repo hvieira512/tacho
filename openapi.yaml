@@ -8,9 +8,17 @@ paths:
     get:
       operationId: listJobs
       summary: List open jobs
+      parameters:
+        - name: match
+          in: query
+          required: false
+          description: True for only the jobs that match the profile's filters; otherwise every open job.
+          schema:
+            type: boolean
+            default: false
       responses:
         "200":
-          description: Every open job.
+          description: Every open job, or every matching one.
           content:
             application/json:
               schema:
@@ -37,8 +45,105 @@ paths:
                 $ref: "#/components/schemas/JobDetail"
         "404":
           description: Tacho has never seen a job with this id.
+  /api/profile:
+    get:
+      operationId: getProfile
+      summary: The profile, with the filters that decide which jobs match
+      responses:
+        "200":
+          description: The one profile.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+    put:
+      operationId: putProfile
+      summary: Replace the profile
+      requestBody:
+        required: true
+        description: The whole profile; its version is the one the edit started from.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Profile"
+      responses:
+        "200":
+          description: Saved; the profile as stored, with its new version.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Profile"
+        "400":
+          description: The body is not a valid profile.
+        "409":
+          description: The profile was saved elsewhere since this version was read. Read it again and redo the edit.
 components:
   schemas:
+    Profile:
+      type: object
+      additionalProperties: false
+      description: The API ignores fields it doesn't know in a PUT; it never returns any.
+      required: [version, titleKeywords, excludedKeywords, workModes, places, mutedCompanyIds, quietHours, mergeWindowMinutes]
+      properties:
+        version:
+          type: integer
+          description: Goes up by one on every save.
+        titleKeywords:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/NonBlank"
+          description: >-
+            A job matches only if its title has one of these, as whole words, ignoring case and accents. Empty for any title.
+        excludedKeywords:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/NonBlank"
+          description: A job whose title has any of these is hidden.
+        workModes:
+          type: array
+          items:
+            type: string
+            enum: [remote, hybrid, onsite]
+          uniqueItems: true
+          description: The work modes wanted; a job whose posting doesn't say always passes. Empty for any.
+        places:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/NonBlank"
+          description: >-
+            A job matches if any of its places names one of these, remote jobs included: "Brazil (Remote)" is in Brazil.
+            "Remote" matches only a place that is just "Remote". A job that names no place always passes. Empty for anywhere.
+        mutedCompanyIds:
+          type: array
+          maxItems: 100
+          items:
+            $ref: "#/components/schemas/NonBlank"
+          description: Companies whose jobs still show and match, but never alert.
+        quietHours:
+          type: object
+          additionalProperties: false
+          required: [start, end]
+          description: No alerts between these times, Europe/Lisbon; a start after the end runs over midnight.
+          properties:
+            start:
+              $ref: "#/components/schemas/TimeOfDay"
+            end:
+              $ref: "#/components/schemas/TimeOfDay"
+        mergeWindowMinutes:
+          type: integer
+          minimum: 0
+          maximum: 1440
+          description: Alerts this close together become one push.
+    NonBlank:
+      type: string
+      pattern: "\\S"
+    TimeOfDay:
+      type: string
+      pattern: "^([01][0-9]|2[0-3]):[0-5][0-9]$"
+      examples: ["23:00"]
     # Job and JobDetail share JobFacts. Each forbids other fields with unevaluatedProperties, which, unlike
     # additionalProperties, also sees the fields declared inside allOf.
     Job:

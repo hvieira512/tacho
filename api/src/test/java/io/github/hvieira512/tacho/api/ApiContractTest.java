@@ -33,11 +33,11 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Calls the real endpoint, backed by a real PostgreSQL migrated with the real migrations, and checks the answer
+ * Calls the real endpoints, backed by a real PostgreSQL migrated with the real migrations, and checks the answer
  * against {@code openapi.yaml}: if the code and the file disagree, this fails.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
-class JobsContractTest {
+class ApiContractTest {
 
     private static final String API_PASSWORD = "api-test";
     // The contract lives at the repository root, shared with the web app; Maven runs tests from the module folder.
@@ -46,6 +46,8 @@ class JobsContractTest {
             "#/paths/~1api~1jobs/get/responses/200/content/application~1json/schema";
     private static final String DETAIL_SCHEMA =
             "#/paths/~1api~1jobs~1{jobId}/get/responses/200/content/application~1json/schema";
+    private static final String PROFILE_SCHEMA =
+            "#/paths/~1api~1profile/get/responses/200/content/application~1json/schema";
     private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18.7");
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -57,6 +59,9 @@ class JobsContractTest {
                 .placeholders(Map.of("projector_password", "projector-test", "poller_password", "poller-test", "api_password", API_PASSWORD))
                 .load()
                 .migrate();
+        // A copy of the seeded profile, put back before each test, since some tests save a new one.
+        new JdbcTemplate(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword()))
+                .update("create table public.seed_profile as select * from me.profile");
     }
 
     // The API connects as tacho_api, so the test also proves the role's grants are enough.
@@ -78,6 +83,8 @@ class JobsContractTest {
     void seed() {
         owner.update("delete from read.job");
         owner.update("delete from read.job_event");
+        owner.update("delete from me.profile");
+        owner.update("insert into me.profile select * from public.seed_profile");
         insertJob("greenhouse:soficonv:1", "Backend Engineer", "{Porto,Lisboa}", "2026-12-01T09:00:00Z", "open");
         insertJob("greenhouse:riskified:2", "Data Engineer", "{}", "2026-12-20T09:00:00Z", "open");
         insertJob("greenhouse:soficonv:3", "Closed Role", "{Porto}", "2026-12-25T09:00:00Z", "closed");
@@ -160,6 +167,119 @@ class JobsContractTest {
         var refused = assertThrows(DataAccessException.class, () -> api.update("update read.job set title = 'x'"));
         // 42501 is PostgreSQL's insufficient_privilege: refused by the grants, not failing for some other reason.
         assertEquals("42501", ((SQLException) refused.getMostSpecificCause()).getSQLState());
+    }
+
+    @Test
+    void the_profile_matches_openapi_yaml_and_starts_as_the_seed() throws Exception {
+        JsonNode body = getJson("/api/profile");
+
+        assertEquals(List.of(), validate(body, PROFILE_SCHEMA));
+        assertEquals(1, body.get("version").asInt());
+        assertTrue(strings(body.get("titleKeywords")).containsAll(List.of("engineer", "developer", "software")));
+        assertTrue(strings(body.get("places")).containsAll(List.of("Portugal", "Remote")));
+        assertEquals(List.of(), strings(body.get("mutedCompanyIds")));
+        assertEquals("23:00", body.get("quietHours").get("start").asString());
+        assertEquals("08:00", body.get("quietHours").get("end").asString());
+        assertEquals(10, body.get("mergeWindowMinutes").asInt());
+    }
+
+    @Test
+    void a_save_stores_the_profile_with_the_next_version() throws Exception {
+        ObjectNode edit = (ObjectNode) getJson("/api/profile");
+        edit.putArray("excludedKeywords").add("sales");
+        ((ObjectNode) edit.get("quietHours")).put("start", "22:30");
+
+        HttpResponse<String> saved = put("/api/profile", edit);
+
+        assertEquals(200, saved.statusCode());
+        JsonNode body = JSON.readTree(saved.body());
+        assertEquals(List.of(), validate(body, PROFILE_SCHEMA));
+        assertEquals(2, body.get("version").asInt());
+        assertEquals(List.of("sales"), strings(body.get("excludedKeywords")));
+        assertEquals("22:30", body.get("quietHours").get("start").asString());
+        assertEquals(body, getJson("/api/profile"));
+    }
+
+    @Test
+    void a_save_based_on_an_old_version_is_409_and_changes_nothing() throws Exception {
+        ObjectNode edit = (ObjectNode) getJson("/api/profile");
+        assertEquals(200, put("/api/profile", edit).statusCode());
+        JsonNode afterFirstSave = getJson("/api/profile");
+
+        edit.putArray("places").add("Madrid");
+        assertEquals(409, put("/api/profile", edit).statusCode());
+
+        assertEquals(afterFirstSave, getJson("/api/profile"));
+    }
+
+    @Test
+    void a_profile_that_breaks_the_contract_is_400() throws Exception {
+        ObjectNode unknownMode = (ObjectNode) getJson("/api/profile");
+        unknownMode.putArray("workModes").add("everywhere");
+        ObjectNode badTime = (ObjectNode) getJson("/api/profile");
+        ((ObjectNode) badTime.get("quietHours")).put("end", "25:00");
+        ObjectNode missingField = (ObjectNode) getJson("/api/profile");
+        missingField.remove("places");
+        ObjectNode blankItem = (ObjectNode) getJson("/api/profile");
+        blankItem.putArray("titleKeywords").add(" ");
+        ObjectNode tooMany = (ObjectNode) getJson("/api/profile");
+        var places = tooMany.putArray("places");
+        for (int i = 0; i <= 100; i++) {
+            places.add("Place " + i);
+        }
+
+        assertEquals(400, put("/api/profile", unknownMode).statusCode());
+        assertEquals(400, put("/api/profile", badTime).statusCode());
+        assertEquals(400, put("/api/profile", missingField).statusCode());
+        assertEquals(400, put("/api/profile", blankItem).statusCode());
+        assertEquals(400, put("/api/profile", tooMany).statusCode());
+        assertEquals(1, getJson("/api/profile").get("version").asInt());
+    }
+
+    @Test
+    void match_true_lists_only_the_jobs_that_match_the_saved_profile() throws Exception {
+        insertJob("greenhouse:soficonv:4", "Office Manager", "{Porto}", "2026-12-21T09:00:00Z", "open");
+        assertEquals(3, getJobs().size());
+
+        JsonNode matching = getJson("/api/jobs?match=true");
+
+        assertEquals(List.of(), validate(matching, LIST_SCHEMA));
+        // The Data Engineer names no place, which is unclear, not outside.
+        assertEquals(List.of("greenhouse:riskified:2", "greenhouse:soficonv:1"), jobIds(matching));
+
+        ObjectNode edit = (ObjectNode) getJson("/api/profile");
+        edit.putArray("excludedKeywords").add("data");
+        assertEquals(200, put("/api/profile", edit).statusCode());
+
+        assertEquals(List.of("greenhouse:soficonv:1"), jobIds(getJson("/api/jobs?match=true")));
+    }
+
+    @Test
+    void the_api_role_may_not_add_or_remove_profiles() {
+        var api = new JdbcTemplate(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "tacho_api", API_PASSWORD));
+
+        var deleteRefused = assertThrows(DataAccessException.class, () -> api.update("delete from me.profile"));
+        var insertRefused = assertThrows(DataAccessException.class,
+                () -> api.update("insert into me.profile select * from me.profile"));
+        assertEquals("42501", ((SQLException) deleteRefused.getMostSpecificCause()).getSQLState());
+        assertEquals("42501", ((SQLException) insertRefused.getMostSpecificCause()).getSQLState());
+    }
+
+    private static List<String> jobIds(JsonNode jobs) {
+        return jobs.valueStream().map(job -> job.get("jobId").asString()).toList();
+    }
+
+    private static List<String> strings(JsonNode array) {
+        return array.valueStream().map(JsonNode::asString).toList();
+    }
+
+    private HttpResponse<String> put(String path, JsonNode body) throws Exception {
+        return HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                        .header("Content-Type", "application/json")
+                        .PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     private JsonNode getJobs() throws Exception {

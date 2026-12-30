@@ -1,6 +1,6 @@
 # Tacho web
 
-Two views, both described in [`../openapi.yaml`](../openapi.yaml): the list of open jobs from `GET /api/jobs`, and one job with its timeline from `GET /api/jobs/{jobId}`, opened at `#/jobs/<encoded id>`.
+Two views, both described in [`../openapi.yaml`](../openapi.yaml): the list of open jobs from `GET /api/jobs` (only those matching the profile, `?match=true`, unless "Show all" is ticked), and one job with its timeline from `GET /api/jobs/{jobId}`, opened at `#/jobs/<encoded id>`.
 
 Needs Node 22.22.2 or newer; developed on Node 26.
 

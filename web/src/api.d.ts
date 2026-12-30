@@ -38,10 +38,53 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The profile, with the filters that decide which jobs match */
+        get: operations["getProfile"];
+        /** Replace the profile */
+        put: operations["putProfile"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The API ignores fields it doesn't know in a PUT; it never returns any. */
+        Profile: {
+            /** @description Goes up by one on every save. */
+            version: number;
+            /** @description A job matches only if its title has one of these, as whole words, ignoring case and accents. Empty for any title. */
+            titleKeywords: components["schemas"]["NonBlank"][];
+            /** @description A job whose title has any of these is hidden. */
+            excludedKeywords: components["schemas"]["NonBlank"][];
+            /** @description The work modes wanted; a job whose posting doesn't say always passes. Empty for any. */
+            workModes: ("remote" | "hybrid" | "onsite")[];
+            /** @description A job matches if any of its places names one of these, remote jobs included: "Brazil (Remote)" is in Brazil. "Remote" matches only a place that is just "Remote". A job that names no place always passes. Empty for anywhere. */
+            places: components["schemas"]["NonBlank"][];
+            /** @description Companies whose jobs still show and match, but never alert. */
+            mutedCompanyIds: components["schemas"]["NonBlank"][];
+            /** @description No alerts between these times, Europe/Lisbon; a start after the end runs over midnight. */
+            quietHours: {
+                start: components["schemas"]["TimeOfDay"];
+                end: components["schemas"]["TimeOfDay"];
+            };
+            /** @description Alerts this close together become one push. */
+            mergeWindowMinutes: number;
+        };
+        NonBlank: string;
+        /** @example 23:00 */
+        TimeOfDay: string;
         Job: components["schemas"]["JobFacts"];
         JobDetail: {
             /** @enum {string} */
@@ -113,14 +156,17 @@ export type $defs = Record<string, never>;
 export interface operations {
     listJobs: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description True for only the jobs that match the profile's filters; otherwise every open job. */
+                match?: boolean;
+            };
             header?: never;
             path?: never;
             cookie?: never;
         };
         requestBody?: never;
         responses: {
-            /** @description Every open job. */
+            /** @description Every open job, or every matching one. */
             200: {
                 headers: {
                     [name: string]: unknown;
@@ -154,6 +200,65 @@ export interface operations {
             };
             /** @description Tacho has never seen a job with this id. */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The one profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+        };
+    };
+    putProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description The whole profile; its version is the one the edit started from. */
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Profile"];
+            };
+        };
+        responses: {
+            /** @description Saved; the profile as stored, with its new version. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Profile"];
+                };
+            };
+            /** @description The body is not a valid profile. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The profile was saved elsewhere since this version was read. Read it again and redo the edit. */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

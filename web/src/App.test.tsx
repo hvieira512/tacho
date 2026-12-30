@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import jobDetails from '../fixtures/job-details.json'
 import jobs from '../fixtures/jobs.json'
@@ -38,11 +38,26 @@ test('lists the jobs from the API', async () => {
   expect(screen.getByText('21/07/2026')).toBeTruthy()
 })
 
-test('says so when there are no jobs', async () => {
+test('says so when no job matches', async () => {
   serve(Response.json([]))
   render(<App />)
 
-  expect(await screen.findByText('No open jobs right now.')).toBeTruthy()
+  expect(await screen.findByText('No matching jobs right now.')).toBeTruthy()
+})
+
+test('shows matching jobs by default, and every open job when asked', async () => {
+  const fetch = vi.fn().mockResolvedValue(Response.json([jobs[0]]))
+  vi.stubGlobal('fetch', fetch)
+  render(<App />)
+
+  await screen.findByRole('link', { name: 'Backend Engineer (fake job)' })
+  expect(fetch.mock.calls[0][0]).toBe('/api/jobs?match=true')
+
+  fetch.mockResolvedValue(Response.json(jobs))
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Show all, not only matching' }))
+
+  await waitFor(() => expect(screen.getAllByRole('listitem')).toHaveLength(3))
+  expect(fetch.mock.calls.at(-1)![0]).toBe('/api/jobs')
 })
 
 test('shows an error when the API fails', async () => {

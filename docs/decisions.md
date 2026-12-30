@@ -337,3 +337,17 @@ All use zstd. The transaction and offsets topics have a replication factor of 1,
 **Why.** Android only delivers Web Push to an installed web app with a service worker. Caching only the shell keeps the list always fresh, and lets the app open, with a clear failure to load, when the laptop is off. Registering in development would let a cached shell hide the code being edited.
 
 **Rejected.** Workbox or `vite-plugin-pwa`: a dependency and a build plugin for about 40 lines. Precaching through a build-time asset list: needs a plugin; reading the page does the same at run time. Caching job data: the list must never be stale. Cache-first navigation: a new build would only show on the second open.
+
+## 2026-12-30: The profile is one row in `me`, saved with an optimistic version; matching runs when jobs are read
+
+**Decision.** `me.profile` holds one row (a `boolean` key that must be true): the filters (title keywords, excluded keywords, work modes, places), muted companies, quiet hours and merge window, and a `version`. `PUT /api/profile` saves with `update … where version = ?` and answers 409 when no row was updated. `tacho_api` may select and update that table and nothing else in `me`; it still only selects from `read` and `ref`. `GET /api/jobs?match=true` runs every open job through `Matching.match` in `domain`.
+
+Matching compares whole words, ignoring case, accents and punctuation (`+` and `#` count as letters, for C++ and C#). An empty filter lets everything through, and each list holds at most 100 non-blank items. A job matches places if any of its places names one, remote jobs included. The place "Remote" matches only a location that is just "Remote"; the seed also lists "EU" and "Europe". A job that names no place, or whose work mode is unknown, is never hidden for that. Excluded keywords hide; muted companies still show (they only stop alerts, in PR 18).
+
+**Remote narrows the design.** The domain doc lets a farther job match when it is "fully remote". Read literally on the live feed, that let 11 "Brazil (Remote)" jobs into 29 matches. A remote role listed for another country usually requires living there, so a remote job must still name one of the places; "Portugal (Remote)" matches, "Brazil (Remote)" doesn't. When the commute circle arrives, "fully remote" means remote from a place Hugo can live in.
+
+**Why.** One row and one version is the smallest thing that stops two screens from overwriting each other's edits without telling. Matching at read time means a saved setting re-sorts every job at once, and events stay a description of the market. Whole words keep "java" from catching "JavaScript".
+
+**Waiting.** Only the columns milestone 3 uses are built. From the schema design, `years`, `stack_known`, `stack_learning`, `languages`, `seniority`, `contracts` and `min_salary` wait for the description parser; home town, centre and `radius_km` wait for geocoding; alert switches and `digest_time` wait for their alerts; `me.profile_history` waits for "N more jobs now match" (milestone 4); `last_visit_at` comes with the Today screen (PR 17), its first reader and writer.
+
+**Rejected.** Matching in SQL: a second copy of the rule. Storing a match per job: stale the moment a setting changes. A `profile_id` column for several profiles: there is one user.

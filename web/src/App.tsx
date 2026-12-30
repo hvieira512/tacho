@@ -58,19 +58,22 @@ export default function App() {
 
 function JobList() {
   const [state, setState] = useState<ListState>({ status: 'loading' })
+  // Matching jobs by default: the filters are what make the list worth opening.
+  const [showAll, setShowAll] = useState(false)
 
   useEffect(() => {
-    // Aborting on cleanup stops a stale response from landing after unmount
+    const path = showAll ? '/api/jobs' : '/api/jobs?match=true'
+    // Aborting on cleanup stops a stale response from landing after unmount or after the switch flips
     // (React's StrictMode mounts twice in dev, so this happens every time there).
     const controller = new AbortController()
-    fetch('/api/jobs', { signal: controller.signal })
+    fetch(path, { signal: controller.signal })
       .then((response) => {
-        if (!response.ok) throw new Error(`GET /api/jobs: ${response.status}`)
+        if (!response.ok) throw new Error(`GET ${path}: ${response.status}`)
         return response.json()
       })
       .then((jobs: unknown) => {
         // The server is a trust boundary: a 200 with the wrong shape is an error, not a blank page.
-        if (!Array.isArray(jobs)) throw new Error('GET /api/jobs: not an array')
+        if (!Array.isArray(jobs)) throw new Error(`GET ${path}: not an array`)
         setState({ status: 'loaded', jobs: jobs as Job[] })
       })
       .catch((error: unknown) => {
@@ -79,18 +82,29 @@ function JobList() {
         setState({ status: 'error' })
       })
     return () => controller.abort()
-  }, [])
+  }, [showAll])
 
   return (
     <main>
       <h1>Open jobs</h1>
+      <label>
+        <input
+          type="checkbox"
+          checked={showAll}
+          onChange={(event) => {
+            setShowAll(event.target.checked)
+            setState({ status: 'loading' })
+          }}
+        />{' '}
+        Show all, not only matching
+      </label>
       {state.status === 'loading' && <p role="status">Loading jobs…</p>}
       {state.status === 'error' && (
         <p role="alert">Couldn't load the jobs. Try again in a moment.</p>
       )}
       {state.status === 'loaded' &&
         (state.jobs.length === 0 ? (
-          <p>No open jobs right now.</p>
+          <p>{showAll ? 'No open jobs right now.' : 'No matching jobs right now.'}</p>
         ) : (
           <ul className="jobs">
             {state.jobs.map((job) => (

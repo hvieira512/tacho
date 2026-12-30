@@ -351,3 +351,39 @@ Matching compares whole words, ignoring case, accents and punctuation (`+` and `
 **Waiting.** Only the columns milestone 3 uses are built. From the schema design, `years`, `stack_known`, `stack_learning`, `languages`, `seniority`, `contracts` and `min_salary` wait for the description parser; home town, centre and `radius_km` wait for geocoding; alert switches and `digest_time` wait for their alerts; `me.profile_history` waits for "N more jobs now match" (milestone 4); `last_visit_at` comes with the Today screen (PR 17), its first reader and writer.
 
 **Rejected.** Matching in SQL: a second copy of the rule. Storing a match per job: stale the moment a setting changes. A `profile_id` column for several profiles: there is one user.
+
+## 2026-12-30: The alerts program waits for the projector, keeps its own positions in `me`, and starts at the newest event
+
+**Decision.** A new `alerts` program reads every partition of `job.events` with a plain `KafkaConsumer` (`assign`, `read_committed`, no auto commit), as the projector does. Its positions live in `me.alert_offset`, saved in the same transaction as the alerts it holds. Before handling an event at offset *o* of partition *p*, it waits until `read.consumer_offset` for *p* is past *o*: both read the same partitions, so the offsets compare directly, and the job's facts in `read.job` then include that event. With no saved positions (first start, or a reset by deleting the rows) it seeks to the end of every partition and saves those positions at once.
+
+A matching `job.posted`, a `job.changed` that isn't only `descriptionFingerprint`, or a `job.reopened` at least 24 hours after its close becomes a row in `me.alert_pending` with the matching reasons, the profile version and the job's title. `job.discovered` and `job.closed` never alert; a muted company never alerts. Matching is `Matching.match` from `domain`, on the job's current facts in `read.job`.
+
+**The close time is looked up.** The schema design says `job.reopened` carries `lastClosedAt`; it doesn't (`schemas/job.reopened.v1.json`). The event before a reopen is always its close, so the close time is the `detected_at` of `read.job_event` at version − 1, type `job.closed`. The projector has passed the reopen, so that row exists; if not, the program stops rather than guess. Adding `lastClosedAt` to the schema would need the detector to send it and old events would still lack it, so the lookup is needed anyway.
+
+**Why.** Its own table, not `read.consumer_offset`: `read` is the projector's, emptied and refilled by a reset, and the rebuild compares `consumer_offset` row by row. Starting at the newest event means a reset never floods the phone. Waiting rather than reading facts from the event: `job.changed` carries only what changed, and one place (`read.job`) gives the whole job for every type. During a reset of `read` the projector starts from 0 again and the alerts simply pause.
+
+**Known ceilings.** While the projector is behind on one partition, the whole consumer waits, the others included; at one user's volume that is a few seconds. Partitions are read once at start.
+
+**Rejected.** A Kafka consumer group with committed offsets: the position would not be in the same transaction as the alerts. Reading the projector's progress from Kafka (its consumer has no group, so there is nothing to read). Spring Kafka, for the same reason as the projector.
+
+## 2026-12-30: Alerts are recorded as sent before the push: at most once, never twice
+
+**Decision.** Every 30 seconds the sender reads `me.alert_pending`. It sends nothing during quiet hours (Europe/Lisbon; a start equal to the end means none) or before the oldest held alert has waited the profile's merge window; the first alert opens the window and every alert that arrives in it rides along. When due, in one transaction it inserts the alerts into `me.alert_sent` (`on conflict (event_id) do nothing … returning event_id`) and deletes them from `alert_pending`. After the commit, one push goes to each subscription: one job says "New matching job" with its title and opens `/#/jobs/<id>`; several say "N new matching jobs" (counted by job), the newest one's title, and open `/`, the list, which becomes Today when PR 17's screen arrives. An alert whose event id was already in `alert_sent` is dropped without a push.
+
+**A crash between the commit and the push** loses that push: the alerts are recorded as sent, the phone hears nothing, and the jobs still show in Tacho. A push service that answers with an error or doesn't answer loses it the same way; it is logged. Pushing first and recording after would turn the same crash into a second push of the same alerts, which is the one thing the design rules out. With no subscription at all, alerts are recorded without a push, so turning alerts on later doesn't deliver a backlog.
+
+A 404 or 410 from the push service means the browser dropped the subscription: the sender deletes that row of `me.push_subscription`. That makes the alerts program a second writer of that table, beside the API; it only ever deletes, and only on the push service's word, so the brief's rule wins over "one writer per table" here. `tacho_alerts` may select and delete there, nothing more.
+
+**The merge window and quiet hours are read when sending**, not stored per alert (the schema design had a `due_at`): a change in Settings applies to alerts already held.
+
+**Why.** Idempotent side effects need the record before the effect: the database can roll back, a push can't.
+
+**Rejected.** Pushing inside the transaction (a crash after the push and before the commit pushes twice). Retrying failed pushes (each retry risks a duplicate when the first one did arrive; add it if pushes are seen getting lost). A `Topic` header to collapse undelivered pushes (it would drop the count of the earlier batch).
+
+## 2026-12-30: Web Push with zerodep-web-push-java 2.1.5; VAPID keys in `.env`
+
+**Decision.** `com.zerodeplibs:zerodep-web-push-java:2.1.5` (MIT) builds the request: the payload encrypted with aes128gcm (RFC 8291) and the VAPID `Authorization` header (RFC 8292), sent with the JDK's own `HttpClient`. The VAPID pair lives in `.env` as `VAPID_PUBLIC_KEY` (base64url of the uncompressed point, the form a browser's `applicationServerKey` takes) and `VAPID_PRIVATE_KEY` (base64url of the PKCS#8 DER key). `npm run vapid-keys` in `web/` prints a new pair with Node's `crypto`; nothing is committed. The web app reads only the public key, through Vite's `envDir: '..'` and an `envPrefix` that matches it alone. The VAPID subject is the project's GitHub page, not a person's address. Pushes have a TTL of a day and high urgency.
+
+**Why.** Checked on Maven Central on 2026-12-30: zerodep's last release is December 2025, it has no runtime dependencies (the JDK's crypto and HTTP client), and supports Java 11+. `nl.martijndwars:web-push` 5.1.2 needs BouncyCastle 1.70 (`bcprov-jdk15on`, no longer updated), Apache's async client 4 and jose4j; `com.interaso:webpush` 1.3.0 (January 2026) is newer but written in Kotlin, so it brings the Kotlin standard library for a Java program; zerodep does the same job with nothing. Writing it with JDK crypto would be about 150 lines of ECDH, HKDF and AES-GCM to get exactly right, which a maintained library already tests. The integration test still decrypts a push the way a browser does, so a broken library would fail it.
+
+**Rejected.** PEM files for the keys (multi-line values in `.env`, and the browser needs the raw public key anyway). A `GET` endpoint serving the public key (one more endpoint for a value that is fixed at build time).

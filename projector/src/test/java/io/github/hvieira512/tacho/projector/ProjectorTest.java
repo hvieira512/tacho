@@ -6,6 +6,8 @@ import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.hvieira512.tacho.events.JobDiscovered;
+import io.github.hvieira512.tacho.events.JobEvent;
 import io.github.hvieira512.tacho.events.JobFacts;
 import io.github.hvieira512.tacho.events.JobPosted;
 import io.github.hvieira512.tacho.events.WorkMode;
@@ -123,6 +125,20 @@ class ProjectorTest {
     }
 
     @Test
+    void discoveredEventsLandInReadJobMarkedAsDiscovered() throws Exception {
+        JobPosted template = posted("found", 1, "Data Engineer", "2026-12-01");
+        send(new JobDiscovered(template.eventId(), template.jobId(), template.boardId(), template.companyId(),
+                template.snapshotId(), 1, DETECTED, template.sourceDate(), template.facts()));
+
+        runUntilPast(1);
+
+        JobRow row = jobs.findById(jobId("found")).orElseThrow();
+        assertEquals("discovered", row.getOrigin());
+        assertEquals("Data Engineer", row.getTitle());
+        assertEquals(Instant.parse("2026-12-01T00:00:00Z"), row.getPostedAt());
+    }
+
+    @Test
     void aRestartCarriesOnFromTheSavedPositionAndReadsNothingAgain() throws Exception {
         send(posted("first", 1, "Backend Engineer", null));
         runUntilPast(1);
@@ -219,9 +235,9 @@ class ProjectorTest {
                 ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class));
     }
 
-    private void send(JobPosted... events) throws Exception {
+    private void send(JobEvent... events) throws Exception {
         try (var producer = producer()) {
-            for (JobPosted event : events) {
+            for (JobEvent event : events) {
                 producer.send(new ProducerRecord<>(topic, event.jobId(), JSON.writeValueAsString(event))).get();
             }
         }

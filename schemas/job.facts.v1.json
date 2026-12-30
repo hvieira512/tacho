@@ -9,7 +9,7 @@
     "title": { "type": "string", "minLength": 1 },
     "url": { "type": "string", "format": "uri" },
     "locations": { "type": "array", "items": { "type": "string", "minLength": 1 } },
-    "workMode": { "enum": ["remote", "hybrid", "onsite", "unknown"] },
+    "workMode": { "type": "string", "minLength": 1, "description": "Known values: remote, hybrid, onsite, unknown. Left open on purpose: a reader treats any other value as unknown, so a new mode can be added without a new schema version." },
     "descriptionFingerprint": { "type": "string", "minLength": 1, "description": "Hash of the normalised description. The text itself is never sent." }
   },
   "$defs": {

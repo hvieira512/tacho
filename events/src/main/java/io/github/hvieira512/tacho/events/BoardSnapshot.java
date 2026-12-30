@@ -6,6 +6,7 @@ import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * What one fetch of one board returned. Mirrors {@code schemas/board.snapshot.v1.json}.
@@ -29,16 +30,32 @@ public sealed interface BoardSnapshot {
             implements BoardSnapshot {
 
         public Full {
-            jobs = List.copyOf(jobs);
+            Objects.requireNonNull(snapshotId, "snapshotId");
+            Objects.requireNonNull(boardId, "boardId");
+            Objects.requireNonNull(takenAt, "takenAt");
+            jobs = List.copyOf(Objects.requireNonNull(jobs, "jobs"));
         }
     }
 
     /** The board returned the same as an earlier snapshot, so its jobs aren't sent again. */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Unchanged(String snapshotId, String boardId, Instant takenAt, String sameAs) implements BoardSnapshot {}
+    record Unchanged(String snapshotId, String boardId, Instant takenAt, String sameAs) implements BoardSnapshot {
+
+        public Unchanged {
+            Objects.requireNonNull(snapshotId, "snapshotId");
+            Objects.requireNonNull(boardId, "boardId");
+            Objects.requireNonNull(takenAt, "takenAt");
+            Objects.requireNonNull(sameAs, "sameAs");
+        }
+    }
 
     /** @param sourceDate the site's own date, as sent; null when the site gives none */
     @JsonIgnoreProperties(ignoreUnknown = true)
     @JsonInclude(JsonInclude.Include.NON_NULL)
-    record Job(String sourceDate, JobFacts facts) {}
+    record Job(String sourceDate, JobFacts facts) {
+
+        public Job {
+            Objects.requireNonNull(facts, "facts");
+        }
+    }
 }

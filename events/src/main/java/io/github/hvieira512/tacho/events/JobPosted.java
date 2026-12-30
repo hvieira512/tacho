@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import java.time.Instant;
+import java.util.Objects;
 
 /**
  * A job appeared on a board. Mirrors {@code schemas/job.posted.v1.json}.
@@ -22,6 +23,18 @@ public record JobPosted(
         Instant detectedAt,
         String sourceDate,
         JobFacts facts) {
+
+    // Fail at the boundary, not three programs later: the schema's required fields may not be missing.
+    public JobPosted {
+        Objects.requireNonNull(eventId, "eventId");
+        Objects.requireNonNull(jobId, "jobId");
+        Objects.requireNonNull(boardId, "boardId");
+        Objects.requireNonNull(companyId, "companyId");
+        Objects.requireNonNull(snapshotId, "snapshotId");
+        Objects.requireNonNull(detectedAt, "detectedAt");
+        Objects.requireNonNull(facts, "facts");
+        if (version < 1) throw new IllegalArgumentException("version must be at least 1, was " + version);
+    }
 
     // Fixed for this record, so they are written out but never stored or read back.
     @JsonProperty

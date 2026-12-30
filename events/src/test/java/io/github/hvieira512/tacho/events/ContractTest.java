@@ -3,6 +3,7 @@ package io.github.hvieira512.tacho.events;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.networknt.schema.Error;
@@ -90,10 +91,19 @@ class ContractTest {
     }
 
     @Test
+    void a_missing_required_field_fails_when_read_not_later() {
+        ObjectNode json = (ObjectNode) MAPPER.readTree(SAMPLES.resolve("job.posted.v1.json").toFile());
+        json.remove("facts");
+
+        assertThrows(Exception.class, () -> MAPPER.treeToValue(json, JobPosted.class));
+    }
+
+    @Test
     void unknown_work_mode_reads_as_unknown() {
         ObjectNode json = (ObjectNode) MAPPER.readTree(SAMPLES.resolve("job.posted.v1.json").toFile());
         ((ObjectNode) json.get("facts")).put("workMode", "four-day-week");
 
+        assertEquals(List.of(), validate("job.posted.v1", json));
         assertEquals(WorkMode.UNKNOWN, MAPPER.treeToValue(json, JobPosted.class).facts().workMode());
     }
 

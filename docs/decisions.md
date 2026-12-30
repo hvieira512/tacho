@@ -14,9 +14,9 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 
 **Decision.** Jackson 3 (`tools.jackson`) reads and writes events. It is the only dependency of the `events` module.
 
-**Why.** It is the Java standard, it handles records, sealed types and `java.time` out of the box, and Spring Boot 4 uses it, so the later modules need nothing else.
+**Why.** It is the Java standard, it handles records and `java.time` out of the box (the sealed snapshot needs two annotations), and Spring Boot 4 uses it, so the later modules need nothing else.
 
-**Rejected.** Gson (no `java.time` or sealed-type support without adapters); Jackson 2 (Spring Boot 4 and the schema validator have moved to 3).
+**Rejected.** Gson (no `java.time` support without adapters); Jackson 2 (Spring Boot 4 and the schema validator have moved to 3).
 
 ## 2026-12-30: Optional wire fields may be null only inside `events`
 
@@ -41,3 +41,11 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 **Why.** The fingerprint is enough to notice that a description changed. Keeping the text needs the per-job encryption ("the vault") from the domain doc, which is a project of its own; until it exists, not storing the text is the safe default.
 
 **Rejected.** Sending plain text now and encrypting later: anything written to a log kept forever can't be taken back.
+
+## 2026-12-30: Records check required fields; `type` and `schema` are not checked on read
+
+**Decision.** The records in `events` reject a missing required field with a clear error when they are built, including when Jackson reads them. `JobPosted` writes `type` and `schema` but doesn't check them on read: each topic carries one kind of message today, so a wrong one can't arrive by accident.
+
+**Why.** Fail fast at the boundary instead of a null three programs later. Checking `type` waits until a topic carries more than one event type (milestone 2), when reading dispatches on it anyway.
+
+**Rejected.** Validating every message against its JSON Schema at runtime: slower, and the records already enforce what the code relies on.

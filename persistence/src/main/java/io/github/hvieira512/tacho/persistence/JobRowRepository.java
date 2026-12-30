@@ -26,4 +26,7 @@ public interface JobRowRepository extends JpaRepository<JobRow, String> {
             @Param("firstSeenAt") Instant firstSeenAt,
             @Param("origin") String origin,
             @Param("version") int version);
+
+    @Modifying
+    void close(@Param("jobId") String jobId, @Param("closedAt") Instant closedAt, @Param("version") int version);
 }

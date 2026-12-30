@@ -13,6 +13,7 @@ import org.hibernate.type.SqlTypes;
 @Entity
 @Table(schema = "read", name = "job")
 // Native SQL because JPQL has no upsert. first_seen_at and origin keep the values from the first event.
+// Every event that carries facts (posted, changed, reopened) leaves the job open, so an update also reopens it.
 // The where clause is a last line of defence: an older version never overwrites a newer one.
 @NamedNativeQuery(name = "JobRow.upsert", query = """
         insert into read.job (job_id, board_id, company_id, title, url, locations, work_mode,
@@ -22,8 +23,13 @@ import org.hibernate.type.SqlTypes;
         on conflict (job_id) do update set
             board_id = excluded.board_id, company_id = excluded.company_id, title = excluded.title,
             url = excluded.url, locations = excluded.locations, work_mode = excluded.work_mode,
-            source_date = excluded.source_date, posted_at = excluded.posted_at, version = excluded.version
+            source_date = excluded.source_date, posted_at = excluded.posted_at, version = excluded.version,
+            status = 'open', closed_at = null
         where read.job.version < excluded.version
+        """)
+@NamedNativeQuery(name = "JobRow.close", query = """
+        update read.job set status = 'closed', closed_at = :closedAt, version = :version
+        where job_id = :jobId and version < :version
         """)
 @NamedNativeQuery(name = "JobRow.findVersion", query = "select version from read.job where job_id = :jobId")
 public class JobRow {
@@ -42,6 +48,7 @@ public class JobRow {
     private Instant firstSeenAt;
     private String origin;
     private String status;
+    private Instant closedAt;
     // The version of the last event applied. Not JPA's @Version: the events number themselves.
     private int version;
 
@@ -61,5 +68,6 @@ public class JobRow {
     public Instant getFirstSeenAt() { return firstSeenAt; }
     public String getOrigin() { return origin; }
     public String getStatus() { return status; }
+    public Instant getClosedAt() { return closedAt; }
     public int getVersion() { return version; }
 }

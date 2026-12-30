@@ -1,0 +1,12 @@
+# The broker address comes from the environment (SPRING_KAFKA_BOOTSTRAP_SERVERS); Spring's default is localhost:9092.
+spring:
+  application:
+    name: detector
+  kafka:
+    streams:
+      application-id: tacho-detector
+      properties:
+        # Reading a snapshot, writing its events and updating the board's state commit together, or not at all.
+        processing.guarantee: exactly_once_v2
+        # The state changelog and the dead-letter topic carry messages up to 8 MB, like board.snapshots.
+        producer.max.request.size: 8388608

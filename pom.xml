@@ -12,6 +12,7 @@
     <modules>
         <module>events</module>
         <module>domain</module>
+        <module>detector</module>
         <module>readers</module>
         <module>poller</module>
     </modules>

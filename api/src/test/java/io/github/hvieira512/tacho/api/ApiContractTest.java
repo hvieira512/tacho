@@ -48,6 +48,8 @@ class ApiContractTest {
             "#/paths/~1api~1jobs~1{jobId}/get/responses/200/content/application~1json/schema";
     private static final String PROFILE_SCHEMA =
             "#/paths/~1api~1profile/get/responses/200/content/application~1json/schema";
+    private static final String PUSH_SUBSCRIPTION_SCHEMA =
+            "#/paths/~1api~1push-subscription/post/requestBody/content/application~1json/schema";
     private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18.7");
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -84,6 +86,7 @@ class ApiContractTest {
         owner.update("delete from read.job");
         owner.update("delete from read.job_event");
         owner.update("delete from me.profile");
+        owner.update("delete from me.push_subscription");
         owner.update("insert into me.profile select * from public.seed_profile");
         insertJob("greenhouse:soficonv:1", "Backend Engineer", "{Porto,Lisboa}", "2026-12-01T09:00:00Z", "open");
         insertJob("greenhouse:riskified:2", "Data Engineer", "{}", "2026-12-20T09:00:00Z", "open");
@@ -263,6 +266,53 @@ class ApiContractTest {
                 () -> api.update("insert into me.profile select * from me.profile"));
         assertEquals("42501", ((SQLException) deleteRefused.getMostSpecificCause()).getSQLState());
         assertEquals("42501", ((SQLException) insertRefused.getMostSpecificCause()).getSQLState());
+    }
+
+    @Test
+    void a_push_subscription_is_saved_once_per_endpoint() throws Exception {
+        ObjectNode subscription = subscription("https://fcm.googleapis.com/fcm/send/abc");
+        // What a browser sends, so the contract must accept it.
+        assertEquals(List.of(), validate(subscription, PUSH_SUBSCRIPTION_SCHEMA));
+
+        assertEquals(204, post("/api/push-subscription", subscription).statusCode());
+        ((ObjectNode) subscription.get("keys")).put("auth", "BBBBBBBBBBBBBBBBBBBBBB");
+        assertEquals(204, post("/api/push-subscription", subscription).statusCode());
+
+        assertEquals(List.of(Map.of("endpoint", "https://fcm.googleapis.com/fcm/send/abc", "auth", "BBBBBBBBBBBBBBBBBBBBBB")),
+                owner.queryForList("select endpoint, auth from me.push_subscription"));
+    }
+
+    @Test
+    void a_push_subscription_that_breaks_the_contract_is_400() throws Exception {
+        ObjectNode plainHttp = subscription("http://push.example.com/abc");
+        ObjectNode shortKey = subscription("https://push.example.com/abc");
+        ((ObjectNode) shortKey.get("keys")).put("p256dh", "BAAA");
+        ObjectNode noKeys = subscription("https://push.example.com/abc");
+        noKeys.remove("keys");
+
+        for (ObjectNode bad : List.of(plainHttp, shortKey, noKeys)) {
+            assertEquals(400, post("/api/push-subscription", bad).statusCode(), bad.toString());
+            assertTrue(!validate(bad, PUSH_SUBSCRIPTION_SCHEMA).isEmpty(), bad.toString());
+        }
+        assertEquals(0, owner.queryForObject("select count(*) from me.push_subscription", Integer.class));
+    }
+
+    /** As PushSubscription.toJSON() gives it: a P-256 point starts with 4, which is "B" in base64url. */
+    private static ObjectNode subscription(String endpoint) {
+        ObjectNode subscription = JSON.createObjectNode();
+        subscription.put("endpoint", endpoint);
+        subscription.putNull("expirationTime");
+        subscription.putObject("keys").put("p256dh", "B" + "A".repeat(86)).put("auth", "A".repeat(22));
+        return subscription;
+    }
+
+    private HttpResponse<String> post(String path, JsonNode body) throws Exception {
+        return HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     private static List<String> jobIds(JsonNode jobs) {

@@ -34,11 +34,18 @@ class ContractTest {
     private static final Path INVALID_SAMPLES = SAMPLES.resolve("invalid");
 
     /** Each contract: the schema file name (without .json), which is also the prefix of its samples, and its record. */
-    private static final Map<String, Class<?>> CONTRACTS = Map.of(
-            "board.snapshot.v1", BoardSnapshot.class,
-            "board.state.v1", BoardState.class,
-            "job.posted.v1", JobPosted.class,
-            "job.discovered.v1", JobDiscovered.class);
+    private static final Map<String, Class<?>> CONTRACTS = Map.ofEntries(
+            Map.entry("board.snapshot.v1", BoardSnapshot.class),
+            Map.entry("board.state.v1", BoardState.class),
+            Map.entry("board.status.v1", BoardStatus.class),
+            Map.entry("board.unreachable.v1", BoardEvent.Unreachable.class),
+            Map.entry("board.recovered.v1", BoardEvent.Recovered.class),
+            Map.entry("board.retired.v1", BoardEvent.Retired.class),
+            Map.entry("job.posted.v1", JobPosted.class),
+            Map.entry("job.discovered.v1", JobDiscovered.class),
+            Map.entry("job.changed.v1", JobChanged.class),
+            Map.entry("job.closed.v1", JobClosed.class),
+            Map.entry("job.reopened.v1", JobReopened.class));
 
     private static final JsonMapper MAPPER = JsonMapper.builder().build();
     // The validator fetches nothing by default; let it read local files (the schemas $ref each other), never the network.
@@ -107,6 +114,41 @@ class ContractTest {
 
         assertEquals(List.of(), validate("job.posted.v1", json));
         assertEquals(WorkMode.UNKNOWN, MAPPER.treeToValue(json, JobPosted.class).facts().workMode());
+    }
+
+    @Test
+    void unknown_close_reason_and_fact_source_read_as_unknown() {
+        ObjectNode closed = (ObjectNode) MAPPER.readTree(SAMPLES.resolve("job.closed.v1.json").toFile());
+        closed.put("reason", "company_closed");
+        ObjectNode changed = (ObjectNode) MAPPER.readTree(SAMPLES.resolve("job.changed.v1.json").toFile());
+        ((ObjectNode) changed.get("changes").get("title")).put("source", "recruiter");
+
+        assertEquals(List.of(), validate("job.closed.v1", closed));
+        assertEquals(List.of(), validate("job.changed.v1", changed));
+        assertEquals(CloseReason.UNKNOWN, MAPPER.treeToValue(closed, JobClosed.class).reason());
+        assertEquals(FactSource.UNKNOWN, MAPPER.treeToValue(changed, JobChanged.class).changes().get("title").source());
+    }
+
+    @Test
+    void a_fact_the_job_did_not_have_changes_from_null_and_is_written_back_as_null() {
+        ObjectNode json = (ObjectNode) MAPPER.readTree(SAMPLES.resolve("job.changed.v1.json").toFile());
+        ObjectNode salary = ((ObjectNode) json.get("changes")).putObject("salary");
+        salary.putNull("before");
+        salary.put("after", "40k-50k EUR");
+        salary.put("source", "read");
+
+        assertEquals(List.of(), validate("job.changed.v1", json));
+        JobChanged event = MAPPER.treeToValue(json, JobChanged.class);
+        assertEquals(null, event.changes().get("salary").before());
+        assertEquals(json, MAPPER.valueToTree(event));
+    }
+
+    @Test
+    void a_change_with_no_facts_fails_when_read() {
+        ObjectNode json = (ObjectNode) MAPPER.readTree(SAMPLES.resolve("job.changed.v1.json").toFile());
+        json.putObject("changes");
+
+        assertThrows(Exception.class, () -> MAPPER.treeToValue(json, JobChanged.class));
     }
 
     @Test

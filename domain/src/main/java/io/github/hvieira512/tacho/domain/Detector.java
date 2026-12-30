@@ -49,7 +49,7 @@ public final class Detector {
     /** Failed checks in a row, about half an hour at one every 10 minutes, before a board is unreachable. */
     private static final int UNREACHABLE_AFTER = 3;
 
-    /** A longer time without a good check is a gap: new jobs with no site date are discovered, not posted. */
+    /** A longer time without a complete check is a gap: new jobs with no site date are discovered, not posted. */
     private static final Duration GAP = Duration.ofHours(24);
 
     private Detector() {}
@@ -97,7 +97,7 @@ public final class Detector {
      *
      * <p>A failed check never touches jobs: it only counts. The {@value #UNREACHABLE_AFTER}rd in a row makes the board
      * unreachable, and the next check that gets any answer (full, incomplete or unchanged) recovers it. After more
-     * than 24 hours without a good check, whether the board was down or Tacho was off, a new job with no site date is
+     * than 24 hours without a complete check, whether the board was down or Tacho was off, a new job with no site date is
      * discovered rather than posted: nobody knows when it went up. Jobs missing after such a gap close by the usual
      * rules, between the last check that saw them and the first complete check without them.
      *
@@ -109,11 +109,10 @@ public final class Detector {
         }
         return switch (snapshot) {
             case BoardSnapshot.Failed failed -> failed(previous, failed);
-            case BoardSnapshot.Unchanged unchanged -> answered(previous, unchanged,
-                    unchanged.sameAs().equals(previous.lastCompleteSnapshotId())
-                            ? repeatLastComplete(previous, unchanged)
-                            : new Detection(List.of(), List.of(), previous));
-            case BoardSnapshot.Full full -> answered(previous, full, detect(previous, full));
+            case BoardSnapshot.Unchanged unchanged -> unchanged.sameAs().equals(previous.lastCompleteSnapshotId())
+                    ? answered(previous, unchanged, true, repeatLastComplete(previous, unchanged))
+                    : answered(previous, unchanged, false, new Detection(List.of(), List.of(), previous));
+            case BoardSnapshot.Full full -> answered(previous, full, full.complete(), detect(previous, full));
         };
     }
 
@@ -125,16 +124,17 @@ public final class Detector {
                 ? List.of(new BoardEvent.Unreachable(hash(List.of(previous.boardId(), "board.unreachable",
                         failed.snapshotId(), since.toString())), previous.boardId(), failed.takenAt(), since))
                 : List.of();
-        return new Detection(List.of(), boardEvents, previous.withHealth(previous.lastGoodCheckAt(), failedChecks, since));
+        return new Detection(List.of(), boardEvents, previous.withHealth(previous.lastGoodCheckAt(), previous.lastCompleteCheckAt(), failedChecks, since));
     }
 
     /** The board answered: a good check, which recovers the board if it was unreachable. */
-    private static Detection answered(BoardState previous, BoardSnapshot snapshot, Detection jobs) {
+    private static Detection answered(BoardState previous, BoardSnapshot snapshot, boolean complete, Detection jobs) {
         List<BoardEvent> boardEvents = previous.failedChecks() >= UNREACHABLE_AFTER
                 ? List.of(new BoardEvent.Recovered(hash(List.of(previous.boardId(), "board.recovered", snapshot.snapshotId())),
                         previous.boardId(), snapshot.takenAt()))
                 : List.of();
-        return new Detection(jobs.events(), boardEvents, jobs.state().withHealth(snapshot.takenAt(), 0, null));
+        return new Detection(jobs.events(), boardEvents, jobs.state().withHealth(snapshot.takenAt(),
+                complete ? snapshot.takenAt() : previous.lastCompleteCheckAt(), 0, null));
     }
 
     private static Detection detect(BoardState previous, BoardSnapshot.Full snapshot) {
@@ -146,7 +146,7 @@ public final class Detector {
         Set<String> inThisSnapshot = new HashSet<>();
         List<JobEvent> events = new ArrayList<>();
         Instant at = snapshot.takenAt();
-        boolean afterGap = previous.lastGoodCheckAt() != null && at.isAfter(previous.lastGoodCheckAt().plus(GAP));
+        boolean afterGap = previous.lastCompleteCheckAt() != null && at.isAfter(previous.lastCompleteCheckAt().plus(GAP));
         for (BoardSnapshot.Job job : snapshot.jobs()) {
             String jobId = snapshot.boardId() + ":" + job.facts().siteJobId();
             if (!inThisSnapshot.add(jobId)) {

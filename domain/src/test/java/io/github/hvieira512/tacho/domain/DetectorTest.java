@@ -445,6 +445,16 @@ class DetectorTest {
     }
 
     @Test
+    void an_incomplete_answer_after_a_gap_does_not_end_it() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0)).state();
+        state = Detector.check(state, incompleteAt("s1500", 25 * 60)).state();
+
+        Detection detection = Detector.check(state, fullAt("s1510", 25 * 60 + 10, withoutSiteDate(job("1", "Backend Engineer"))));
+
+        assertInstanceOf(JobDiscovered.class, detection.events().getFirst());
+    }
+
+    @Test
     void after_a_gap_a_job_gone_closes_between_the_last_check_before_and_the_first_complete_one_after() {
         BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"), job("2", "Data Engineer"))).state();
         state = Detector.check(state, fullAt("s1500", 25 * 60, job("2", "Data Engineer"))).state();
@@ -480,7 +490,7 @@ class DetectorTest {
         Detection detection = Detector.check(state, unchangedAt("s70", 70, "s0"));
 
         assertEquals(List.of(), detection.events());
-        assertEquals(state.withHealth(minute(70), 0, null), detection.state());
+        assertEquals(state.withHealth(minute(70), minute(10), 0, null), detection.state());
     }
 
     @Test

@@ -26,6 +26,8 @@ import java.util.TreeMap;
  * @param heldSince the 30% guard is holding closes back, with the same jobs missing since this time; null when not
  * @param lastGoodCheckAt the time of the newest check that got an answer from the board (full, incomplete or
  *     unchanged); null until one has, and in states written before it was kept
+ * @param lastCompleteCheckAt the time of the newest complete check: a complete full snapshot, or an unchanged marker
+ *     repeating one; null until one has been seen, and in states written before it was kept
  * @param failedChecks failed checks in a row since the last good one; 0 when missing on the wire
  * @param failingSince the time of the first of those failed checks; null when there are none
  */
@@ -40,6 +42,7 @@ public record BoardState(
         String lastCompleteSnapshotId,
         Instant heldSince,
         Instant lastGoodCheckAt,
+        Instant lastCompleteCheckAt,
         @JsonInclude(JsonInclude.Include.NON_DEFAULT) int failedChecks,
         Instant failingSince) {
 
@@ -62,7 +65,7 @@ public record BoardState(
     /** A board's jobs as of a check, with no health kept yet: see {@link #withHealth}. */
     public BoardState(String boardId, boolean baselined, List<String> jobIds, Map<String, KnownJob> jobs,
             String companyId, String lastCompleteSnapshotId, Instant heldSince) {
-        this(boardId, baselined, jobIds, jobs, companyId, lastCompleteSnapshotId, heldSince, null, 0, null);
+        this(boardId, baselined, jobIds, jobs, companyId, lastCompleteSnapshotId, heldSince, null, null, 0, null);
     }
 
     /** A board seen before any of this was kept: facts, closes or the last complete snapshot. */
@@ -71,9 +74,9 @@ public record BoardState(
     }
 
     /** The same jobs, with the board's health after a check. */
-    public BoardState withHealth(Instant lastGoodCheckAt, int failedChecks, Instant failingSince) {
+    public BoardState withHealth(Instant lastGoodCheckAt, Instant lastCompleteCheckAt, int failedChecks, Instant failingSince) {
         return new BoardState(boardId, baselined, jobIds, jobs, companyId, lastCompleteSnapshotId, heldSince,
-                lastGoodCheckAt, failedChecks, failingSince);
+                lastGoodCheckAt, lastCompleteCheckAt, failedChecks, failingSince);
     }
 
     /**

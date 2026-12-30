@@ -1,5 +1,6 @@
 import { type FormEvent, useEffect, useState } from 'react'
 import { getJson, type Profile, saveProfile } from './shared'
+import AlertsToggle from './AlertsToggle'
 
 type State =
   | { status: 'loading' }
@@ -93,10 +94,9 @@ export default function Settings() {
           </button>
         </form>
       )}
-      {/* PR 18 puts its "Turn on alerts" button in this section. */}
       <section aria-label="Alerts on this phone">
         <h2>Alerts on this phone</h2>
-        <p className="facts">Coming soon: push alerts for new matching jobs.</p>
+        <AlertsToggle />
       </section>
     </main>
   )

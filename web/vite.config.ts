@@ -46,6 +46,10 @@ const proxy = { '/api': 'http://127.0.0.1:8080' }
 
 export default defineConfig({
   plugins: useFixture ? [react(), fixtureApi] : [react()],
+  // The repository's .env, the one compose reads. Only VAPID_PUBLIC_KEY reaches the page: the browser needs it to
+  // subscribe to pushes, and it is public. The private key and the passwords in the same file never match a prefix.
+  envDir: '..',
+  envPrefix: ['VITE_', 'VAPID_PUBLIC_KEY'],
   server: useFixture ? {} : { proxy },
   // `npm run serve`: the built app on the same address as the dev server, so `adb reverse tcp:5173` reaches it.
   // strictPort, so it fails instead of moving to another port the phone isn't forwarded to.

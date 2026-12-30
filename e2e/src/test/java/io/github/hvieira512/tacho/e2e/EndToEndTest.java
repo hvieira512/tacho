@@ -98,7 +98,7 @@ class EndToEndTest {
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .locations("filesystem:../db/migration")
                 .placeholders(Map.of(
-                        "poller_password", "poller-e2e", "projector_password", "projector-e2e", "api_password", "api-e2e"))
+                        "poller_password", "poller-e2e", "projector_password", "projector-e2e", "api_password", "api-e2e", "alerts_password", "alerts-e2e"))
                 .load()
                 .migrate();
         createTopicsAsComposeDoes();

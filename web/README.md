@@ -20,6 +20,7 @@ Other scripts:
 - `npm run lint` runs oxlint.
 - `npm run gen:api` regenerates `src/api.d.ts` after `openapi.yaml` changes; commit the result.
 - `npm run check:api` fails if `src/api.d.ts` is out of date with `openapi.yaml`.
+- `npm run vapid-keys` prints a new VAPID key pair for the repository's `.env` (see below).
 
 ## Installing it on the phone
 
@@ -30,3 +31,7 @@ Android installs a web app, with its own icon and push alerts, only from a secur
 3. On the phone, Chrome: open http://localhost:5173, then menu → **Add to home screen** → **Install**.
 
 The installed app opens on its own, without the browser bar. With the laptop unreachable it still opens, from the cached shell, but the list can't load: job data is never cached.
+
+## Alerts on the phone
+
+The installed app can receive a push when a matching job appears. Once, on the laptop: `npm run vapid-keys >> ../.env`, which adds `VAPID_PUBLIC_KEY` and `VAPID_PRIVATE_KEY` to the repository's `.env` (never committed). The alerts program signs pushes with the pair; the web app reads only the public half, at build time, so rebuild (`npm run serve`) after adding it. Then, in the installed app, open Settings, tap **Turn on alerts on this phone** under "Alerts on this phone" and allow notifications; **Turn off alerts on this phone** undoes it. With new keys, the app drops the phone's old subscription on its next open and offers the button again.

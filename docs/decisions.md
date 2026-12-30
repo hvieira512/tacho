@@ -329,3 +329,15 @@ All use zstd. The transaction and offsets topics have a replication factor of 1,
 **Known ceilings.** States written before this have no `lastCompleteCheckAt`, so the first full snapshot after the upgrade can't see a gap and posts any new job; after that check it is known. The design picture's outage case shows the close ten minutes after recovery; the rule, as noted for PR 11, closes an hour after the first complete check without the job.
 
 **Rejected.** A `board.check` topic (not in the design, and it would lose the order with snapshots); counting failures in the poller (it would decide); comparing with the previous status before writing it (more code for a topic that keeps only the latest anyway); a `failed` boolean on full snapshots (a failed check has no job list, so a full snapshot without jobs would be a wrong state the type allows).
+
+## 2026-12-30: The profile is one row in `me`, saved with an optimistic version; matching runs when jobs are read
+
+**Decision.** `me.profile` holds one row (a `boolean` key that must be true): the filters (title keywords, excluded keywords, work modes, places), muted companies, quiet hours and merge window, and a `version`. `PUT /api/profile` saves with `update … where version = ?` and answers 409 when no row was updated. `tacho_api` may select and update that table and nothing else in `me`; it still only selects from `read` and `ref`. `GET /api/jobs?match=true` runs every open job through `Matching.match` in `domain`.
+
+Matching compares whole words, ignoring case, accents and punctuation. An empty filter lets everything through. A job matches places if any of its places names one; "Remote" in the places also matches every job whose work mode is remote; a job that names no place, or whose work mode is unknown, is never held against for it. Excluded keywords hide; muted companies still show (they only stop alerts, in PR 18).
+
+**Why.** One row and one version is the smallest thing that stops two screens from overwriting each other's edits without telling. Matching at read time means a saved setting re-sorts every job at once, and events stay a description of the market. Whole words keep "java" from catching "JavaScript".
+
+**Waiting.** Only the columns milestone 3 uses are built. From the schema design, `years`, `stack_known`, `stack_learning`, `languages`, `seniority`, `contracts` and `min_salary` wait for the description parser; home town, centre and `radius_km` wait for geocoding; alert switches and `digest_time` wait for their alerts; `me.profile_history` waits for "N more jobs now match" (milestone 4); `last_visit_at` comes with the Today screen (PR 17), its first reader and writer.
+
+**Rejected.** Matching in SQL: a second copy of the rule. Storing a match per job: stale the moment a setting changes. A `profile_id` column for several profiles: there is one user.

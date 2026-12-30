@@ -1,0 +1,40 @@
+{
+  "snapshotId": "8f3a2c1e-6b4d-4e5f-9a7b-1c2d3e4f5a6b",
+  "boardId": "greenhouse:riskified",
+  "takenAt": "2026-12-30T09:40:00Z",
+  "complete": true,
+  "jobs": [
+    {
+      "sourceDate": "2026-12-29T16:05:00Z",
+      "facts": {
+        "siteJobId": "4253389005",
+        "title": "Backend Engineer",
+        "url": "https://job-boards.greenhouse.io/riskified/jobs/4253389005",
+        "locations": ["Lisbon, Portugal"],
+        "workMode": "hybrid",
+        "descriptionFingerprint": "sha256:9b2e7d41c0a3f685"
+      }
+    },
+    {
+      "sourceDate": "2026-12-20",
+      "facts": {
+        "siteJobId": "4253391120",
+        "title": "Data Engineer",
+        "url": "https://job-boards.greenhouse.io/riskified/jobs/4253391120",
+        "locations": [],
+        "workMode": "remote",
+        "descriptionFingerprint": "sha256:3e8a5c0d71f2b946"
+      }
+    },
+    {
+      "facts": {
+        "siteJobId": "4253399871",
+        "title": "Site Reliability Engineer",
+        "url": "https://job-boards.greenhouse.io/riskified/jobs/4253399871",
+        "locations": ["Porto"],
+        "workMode": "onsite",
+        "descriptionFingerprint": "sha256:c47d2b9e06a1f358"
+      }
+    }
+  ]
+}

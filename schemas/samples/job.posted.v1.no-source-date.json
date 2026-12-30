@@ -1,0 +1,19 @@
+{
+  "eventId": "sha256:a41c77e0b29d1f03",
+  "type": "job.posted",
+  "jobId": "teamtailor:criticaltechworks:4412907",
+  "boardId": "teamtailor:criticaltechworks",
+  "companyId": "critical-techworks",
+  "snapshotId": "0c6e1b2a-3d4f-4a5b-8c7d-9e0f1a2b3c4d",
+  "version": 1,
+  "detectedAt": "2026-12-30T09:50:00Z",
+  "facts": {
+    "siteJobId": "4412907",
+    "title": "Java Developer",
+    "url": "https://join.criticaltechworks.com/jobs/4412907",
+    "locations": ["Porto", "Lisbon"],
+    "workMode": "unknown",
+    "descriptionFingerprint": "sha256:0f6c1a9e52b7d384"
+  },
+  "schema": 1
+}

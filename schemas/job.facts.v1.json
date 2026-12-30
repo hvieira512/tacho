@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Job facts, version 1",
+  "description": "What a career site says about one job. Shared by board.snapshot and job.posted. Unknown properties are allowed so new facts can be added without breaking old readers.",
+  "type": "object",
+  "required": ["siteJobId", "title", "url", "locations", "workMode", "descriptionFingerprint"],
+  "properties": {
+    "siteJobId": { "type": "string", "minLength": 1, "description": "The id the career site gives the job." },
+    "title": { "type": "string", "minLength": 1 },
+    "url": { "type": "string", "format": "uri" },
+    "locations": { "type": "array", "items": { "type": "string", "minLength": 1 } },
+    "workMode": { "type": "string", "minLength": 1, "description": "Known values: remote, hybrid, onsite, unknown. Left open on purpose: a reader treats any other value as unknown, so a new mode can be added without a new schema version." },
+    "descriptionFingerprint": { "type": "string", "minLength": 1, "description": "Hash of the normalised description. The text itself is never sent." }
+  },
+  "$defs": {
+    "sourceDate": {
+      "description": "The site's own posting date: a moment when the site gives one, a plain date when it gives only that.",
+      "anyOf": [
+        { "type": "string", "format": "date-time" },
+        { "type": "string", "format": "date" }
+      ]
+    }
+  }
+}

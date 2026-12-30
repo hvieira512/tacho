@@ -90,4 +90,4 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 
 **Why.** One `try` around reading and deciding covers both kinds of bad snapshot, keeps the original bytes for the dead letter, and needs no custom serde or exception handler. Both sinks hang off the one processor, which picks one by name.
 
-**Rejected.** A `DeserializationExceptionHandler`: it catches only unreadable bytes, not snapshots the rule rejects, and would need its own producer for the dead letter.
+**Rejected.** A `DeserializationExceptionHandler`: it catches only unreadable bytes, not snapshots the rule rejects, so a second dead-letter path would still be needed.

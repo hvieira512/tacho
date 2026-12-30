@@ -107,6 +107,13 @@ class DetectorTopologyTest {
     }
 
     @Test
+    void an_empty_message_goes_to_the_dead_letter_topic() {
+        snapshots.pipeInput(BOARD, (byte[]) null);
+
+        assertEquals(BOARD, deadLetters.readRecord().key());
+    }
+
+    @Test
     void a_snapshot_the_rule_rejects_goes_to_the_dead_letter_topic() throws IOException {
         // A first check that is only an "unchanged" marker can't say which jobs exist.
         snapshots.pipeInput(BOARD, sample("board.snapshot.v1.unchanged.json"));

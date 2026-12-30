@@ -20,6 +20,16 @@
         <module>api</module>
     </modules>
 
+    <profiles>
+        <!-- Slow: starts the whole system. Run with -Pe2e; CI runs it from .github/workflows/e2e.yml. -->
+        <profile>
+            <id>e2e</id>
+            <modules>
+                <module>e2e</module>
+            </modules>
+        </profile>
+    </profiles>
+
     <properties>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -128,6 +138,10 @@
                     <groupId>org.springframework.boot</groupId>
                     <artifactId>spring-boot-maven-plugin</artifactId>
                     <version>4.2.1</version>
+                    <configuration>
+                        <!-- The runnable jar gets its own name, so the plain jar stays usable as a dependency (e2e). -->
+                        <classifier>exec</classifier>
+                    </configuration>
                 </plugin>
             </plugins>
         </pluginManagement>

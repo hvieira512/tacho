@@ -215,3 +215,35 @@ All use zstd. The transaction and offsets topics have a replication factor of 1,
 **Why.** The answer is a join shaped exactly like the contract, and the API never writes. A JPA entity for `read.job` plus a second for `ref.company` and a mapping between them would be more code to read the same columns. The role makes "the API only reads" a fact the database enforces, not a promise.
 
 **Rejected.** Reusing `JobRow`: it has the company's id, not its name, and would bring JPA into a program that never writes. Paging: about 200 open jobs fit in one response; add it when they don't.
+
+## 2026-12-30: The end-to-end test runs the programs in one JVM, with a fake board behind the readers' test seam
+
+**Decision.** The end-to-end test lives in a test-only module, `e2e`. It starts Kafka (`apache/kafka:4.4.0`) and PostgreSQL (`postgres:18.7`) with Testcontainers, creates the topics with the same settings as compose's `topics` job, applies the real migrations, and starts poller, detector, projector and API in the same JVM, each as its own Spring application with its own settings. The poller's Greenhouse reader is swapped for one pointed at a local fake board, through the same test constructor PR 4's `PollerTest` uses. The poll interval is 2 seconds and the jitter 0. The test waits for the board's first job in `GET /api/jobs`, adds a second job to the board, and measures the milliseconds until the API lists it.
+
+**Why.** The brief asked for a WireMock container on the Docker network, polled by the real containers. The readers' client only speaks https and refuses private addresses (the SSRF guard), so a container on a Docker network can't be polled without weakening that guard or adding a "test mode" setting to production, and a guard with an off switch is not a guard. The test seam already exists and is already trusted by `PollerTest`. Everything after the reader is exactly what runs in production: the same Spring applications, Kafka topics, migrations, roles and SQL.
+
+**The gate.** The test measures the pipeline: from the board answering with the new job to `GET /api/jobs` listing it, about 0.2 seconds on the laptop. In normal running a new job waits at most one 10-minute interval plus up to 1 minute of jitter for its board to be read, plus that pipeline time: about 11 minutes, inside the 15-minute promise. Around a manual restart it can reach about 21 minutes, because the first round after start-up waits one interval on purpose, so a restart can never read a board more often than the data rules allow. So the gate holds in normal running, not across a restart. That is accepted: restarts are rare and done by hand, and compose has no restart policy, so a crash loop can't make them frequent.
+
+**What it doesn't cover.** The container images and `compose.yaml` wiring (environment names, start order); `docker compose --profile app build` is checked by hand, and the laptop run with the live boards covers the rest.
+
+**Rejected.** A WireMock container with an "allow private addresses" flag (weakens production for a test); four Spring contexts sharing one `@SpringBootTest` (bean and port clashes; separate `SpringApplicationBuilder`s keep them apart).
+
+## 2026-12-30: The runnable jars get an `exec` classifier
+
+**Decision.** `spring-boot-maven-plugin` writes each program's runnable jar as `<module>-<version>-exec.jar` and leaves the plain jar as the module's artifact.
+
+**Why.** The `e2e` module depends on the four programs. By default the plugin replaces the plain jar with the runnable one, whose classes sit under `BOOT-INF/classes`, where no other module can load them.
+
+## 2026-12-30: One Dockerfile for the four programs, built inside Docker
+
+**Decision.** A single `Dockerfile` with a build argument `APP` builds any of the four programs. A first stage (`eclipse-temurin:21.0.13_9-jdk-noble`) runs `./mvnw -pl $APP -am package -DskipTests` with a cache mount for the Maven repository; the image itself is `eclipse-temurin:21.0.13_9-jre-noble` with only the jar, run as a non-root user. `compose.yaml` adds the programs under a profile `app`, so `docker compose up` still runs only the infrastructure. Each starts after `migrate` and `topics` have finished, connects as its own database role, and reaches Kafka at `kafka:19092`. The API listens on 0.0.0.0 inside its container and is published on 127.0.0.1:8080 only.
+
+**Why.** The four programs are built the same way and differ only in the module name, so one recipe is enough. Building inside Docker means a fresh clone needs only Docker. The JRE image has no compiler or build tools, and a non-root user limits what a bug can do.
+
+**Rejected.** One Dockerfile per program (four copies of the same lines); copying a jar built on the laptop (works only after a local build, and the image depends on what happened to be in `target/`); a container for the web app (`npm run dev` already serves it, with a proxy to the API); health checks for the programs (no program waits on another: each waits only on the migrations and topics being done, which in turn wait on PostgreSQL's and Kafka's health checks). There is no restart policy either: a program that stops, like the projector on a version gap, should stay stopped and be looked at.
+
+## 2026-12-30: The end-to-end test runs on every pull request, nightly and on demand
+
+**Decision.** `.github/workflows/e2e.yml` runs the e2e test on pull requests, nightly at 03:00 UTC and by hand. The `e2e` module is only in the Maven reactor with `-Pe2e`, so the regular `build` job doesn't run it.
+
+**Why.** The plan was nightly only, because a whole-system test is usually slow. Measured, the whole Maven run takes well under a minute on the laptop (the test itself a few seconds after the containers start), far under the three minutes that would make it a burden on every pull request, and a break is caught before merging instead of the next morning. It stays a separate workflow so its failures read as "the system", not "a unit".

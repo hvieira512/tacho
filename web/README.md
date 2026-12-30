@@ -7,7 +7,7 @@ Needs Node 22.22.2 or newer; developed on Node 26.
 ```sh
 npm ci
 npm run dev:fixture   # no API needed: /api/jobs answers from fixtures/jobs.json
-npm run dev           # against the API: /api is proxied to http://localhost:8080
+npm run dev           # against the API: /api is proxied to http://127.0.0.1:8080
 ```
 
 Open the address Vite prints (usually http://localhost:5173).

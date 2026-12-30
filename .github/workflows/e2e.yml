@@ -1,0 +1,26 @@
+name: E2E
+
+# The whole system in one test (see e2e/). It took about 15 seconds locally, so it also runs on every pull request;
+# the regular build in ci.yml leaves it out, since the e2e module is only in the reactor with -Pe2e.
+on:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "0 3 * * *" # nightly
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: maven
+      # -am builds what the test starts; -Dtest runs only the e2e test, not every module's tests again.
+      - run: ./mvnw -B -Pe2e verify -pl e2e -am -Dtest=EndToEndTest -Dsurefire.failIfNoSpecifiedTests=false

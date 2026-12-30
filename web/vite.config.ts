@@ -24,6 +24,8 @@ export default defineConfig({
   plugins: useFixture ? [react(), fixtureApi] : [react()],
   server: useFixture
     ? {}
-    : { proxy: { '/api': 'http://localhost:8080' } },
+    // 127.0.0.1, not localhost: the API listens on IPv4 loopback only, and localhost may resolve to ::1 first,
+    // where something else can be listening on 8080.
+    : { proxy: { '/api': 'http://127.0.0.1:8080' } },
   test: { environment: 'jsdom' },
 })

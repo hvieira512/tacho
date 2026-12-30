@@ -85,6 +85,53 @@ services:
       kafka:
         condition: service_healthy
 
+  # The programs. Under the "app" profile, so plain `docker compose up` still runs only the infrastructure above;
+  # `docker compose --profile app up --build` runs everything. Each starts only once the tables and topics exist.
+  poller:
+    profiles: [app]
+    build: { context: ., args: { APP: poller } }
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: tacho_poller
+      SPRING_DATASOURCE_PASSWORD: ${POLLER_DB_PASSWORD}
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    depends_on: &ready
+      migrate:
+        condition: service_completed_successfully
+      topics:
+        condition: service_completed_successfully
+
+  detector:
+    profiles: [app]
+    build: { context: ., args: { APP: detector } }
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    depends_on: *ready
+
+  projector:
+    profiles: [app]
+    build: { context: ., args: { APP: projector } }
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: tacho_projector
+      SPRING_DATASOURCE_PASSWORD: ${PROJECTOR_DB_PASSWORD}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:19092
+    depends_on: *ready
+
+  api:
+    profiles: [app]
+    build: { context: ., args: { APP: api } }
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/${POSTGRES_DB}
+      SPRING_DATASOURCE_USERNAME: tacho_api
+      SPRING_DATASOURCE_PASSWORD: ${API_DB_PASSWORD}
+      # Inside the container it must listen beyond its own loopback; the port below is still published
+      # on the laptop's 127.0.0.1 only, since the API has no login.
+      SERVER_ADDRESS: 0.0.0.0
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on: *ready
+
 volumes:
   pgdata:
   kafkadata:

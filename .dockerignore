@@ -1,0 +1,7 @@
+# Only what the Maven build needs goes to Docker: no build output, no secrets, no web app.
+**/target/
+web/
+.env
+.git
+.github
+docs

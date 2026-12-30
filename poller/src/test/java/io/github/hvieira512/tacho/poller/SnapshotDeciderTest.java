@@ -96,15 +96,11 @@ class SnapshotDeciderTest {
     }
 
     @Test
-    void a304AfterADayResendsTheLastListInFull() {
+    void a304AfterADaySendsNothingSoTheBoardIsReadAgain() {
         sendAndGet(new Outcome.Complete(JOBS));
-        now = now.plus(Duration.ofHours(25));
+        now = now.plus(Duration.ofHours(24));
 
-        BoardSnapshot.Full full = assertInstanceOf(BoardSnapshot.Full.class, sendAndGet(new Outcome.Unchanged()));
-
-        assertTrue(full.complete());
-        assertEquals(JOBS, full.jobs());
-        assertEquals(now, full.takenAt());
+        assertTrue(decider.decide(BOARD, new Outcome.Unchanged()).isEmpty());
     }
 
     @Test

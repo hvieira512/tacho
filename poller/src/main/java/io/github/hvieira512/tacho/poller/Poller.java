@@ -69,27 +69,39 @@ class Poller {
                 .list();
     }
 
-    private void poll(Board board) throws Exception {
+    void poll(Board board) throws Exception {
         FeedReader reader = readersBySystem.get(board.system());
         if (reader == null) {
             throw new IllegalStateException("no reader for system " + board.system());
         }
         FeedReader.Outcome outcome = reader.read(board.slug());
+        var snapshot = decider.decide(board.id(), outcome);
+        if (snapshot.isEmpty() && outcome instanceof FeedReader.Outcome.Unchanged) {
+            // A 304 when a full snapshot is due: ask once more, without the ETag, rather than wait a whole round.
+            reader.forget(board.slug());
+            outcome = reader.read(board.slug());
+            snapshot = decider.decide(board.id(), outcome);
+        }
         switch (outcome) {
             case FeedReader.Outcome.Failed failed -> log.warn("Reading {} failed: {}", board.id(), failed.reason());
             case FeedReader.Outcome.Incomplete incomplete ->
                     log.warn("Reading {} was incomplete: {}", board.id(), incomplete.reason());
             default -> {}
         }
-        var snapshot = decider.decide(board.id(), outcome);
         if (snapshot.isPresent()) {
-            send(snapshot.get());
+            send(reader, board, snapshot.get());
         }
     }
 
     // Waits for the broker's acknowledgement, so a snapshot only counts as sent once Kafka has it.
-    private void send(BoardSnapshot snapshot) throws Exception {
-        kafka.send(TOPIC, snapshot.boardId(), JSON.writeValueAsString(snapshot)).get();
+    private void send(FeedReader reader, Board board, BoardSnapshot snapshot) throws Exception {
+        try {
+            kafka.send(TOPIC, snapshot.boardId(), JSON.writeValueAsString(snapshot)).get();
+        } catch (Exception e) {
+            // What the reader saw never arrived, so its ETag must not turn the next read into a 304.
+            reader.forget(board.slug());
+            throw e;
+        }
         decider.sent(snapshot);
     }
 }

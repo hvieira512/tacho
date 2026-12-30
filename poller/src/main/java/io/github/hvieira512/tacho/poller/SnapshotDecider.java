@@ -31,7 +31,10 @@ class SnapshotDecider {
         this.clock = clock;
     }
 
-    /** @return the snapshot to send, or empty when there is nothing trustworthy to report */
+    /**
+     * @return the snapshot to send, or empty when there is nothing to report: a failed read, or a 304 when a full
+     *     snapshot is due (the caller then makes the reader forget its ETag and reads again)
+     */
     Optional<BoardSnapshot> decide(String boardId, Outcome outcome) {
         Instant now = clock.instant();
         LastFull last = lastFullByBoard.get(boardId);
@@ -42,10 +45,7 @@ class SnapshotDecider {
                     Optional.of(unchanged(boardId, now, last));
             case Outcome.Complete complete -> Optional.of(full(boardId, now, true, complete.jobs()));
             case Outcome.Unchanged ignored when lastIsFresh -> Optional.of(unchanged(boardId, now, last));
-            // The board said "same as your last complete read", which we still hold: send it again as a full one.
-            case Outcome.Unchanged ignored when last != null -> Optional.of(full(boardId, now, true, last.jobs()));
-            // ponytail: the reader keeps its ETag even when our send failed, so a board can answer 304 before we
-            // have sent anything; we then wait for it to change. A way to make the reader forget its ETag closes this.
+            // A full one is due (first since restart, or a day old) but the board only said "same": read again.
             case Outcome.Unchanged ignored -> Optional.empty();
             case Outcome.Incomplete incomplete -> Optional.of(full(boardId, now, false, incomplete.jobs()));
             case Outcome.Failed ignored -> Optional.empty();

@@ -42,3 +42,11 @@ test('shows an error when the API fails', async () => {
 
   expect(await screen.findByRole('alert')).toBeTruthy()
 })
+
+test('shows an error when the API answers with something that is not a list', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  serve(new Response('{"error":"nope"}', { status: 200, headers: { 'Content-Type': 'application/json' } }))
+  render(<App />)
+
+  expect(await screen.findByRole('alert')).toBeTruthy()
+})

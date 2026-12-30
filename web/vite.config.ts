@@ -18,7 +18,7 @@ const fixtureApi: Plugin = {
   },
 }
 
-const useFixture = Boolean(process.env.VITE_USE_FIXTURE)
+const useFixture = process.env.USE_FIXTURE === '1'
 
 export default defineConfig({
   plugins: useFixture ? [react(), fixtureApi] : [react()],

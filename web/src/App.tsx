@@ -23,9 +23,13 @@ export default function App() {
     fetch('/api/jobs', { signal: controller.signal })
       .then((response) => {
         if (!response.ok) throw new Error(`GET /api/jobs: ${response.status}`)
-        return response.json() as Promise<Job[]>
+        return response.json()
       })
-      .then((jobs) => setState({ status: 'loaded', jobs }))
+      .then((jobs: unknown) => {
+        // The server is a trust boundary: a 200 with the wrong shape is an error, not a blank page.
+        if (!Array.isArray(jobs)) throw new Error('GET /api/jobs: not an array')
+        setState({ status: 'loaded', jobs: jobs as Job[] })
+      })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
         console.error(error)
@@ -37,7 +41,7 @@ export default function App() {
   return (
     <main>
       <h1>Open jobs</h1>
-      {state.status === 'loading' && <p>Loading jobs…</p>}
+      {state.status === 'loading' && <p role="status">Loading jobs…</p>}
       {state.status === 'error' && (
         <p role="alert">Couldn't load the jobs. Try again in a moment.</p>
       )}

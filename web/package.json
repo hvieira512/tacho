@@ -4,11 +4,11 @@
   "version": "0.0.0",
   "type": "module",
   "engines": {
-    "node": ">=26"
+    "node": ">=22.22.2"
   },
   "scripts": {
     "dev": "vite",
-    "dev:fixture": "VITE_USE_FIXTURE=1 vite",
+    "dev:fixture": "USE_FIXTURE=1 vite",
     "build": "tsc -b && vite build",
     "test": "vitest run",
     "lint": "oxlint",

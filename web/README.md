@@ -2,7 +2,7 @@
 
 One page that lists open jobs from `GET /api/jobs`, as described in [`../openapi.yaml`](../openapi.yaml).
 
-Needs Node 26 or newer.
+Needs Node 22.22.2 or newer; developed on Node 26.
 
 ```sh
 npm ci

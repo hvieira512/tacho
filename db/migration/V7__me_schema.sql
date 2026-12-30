@@ -22,14 +22,16 @@ create table me.profile (
 );
 
 -- A sensible default, edited in Settings: software roles in Portugal or remote. Places match whole words, so the
--- towns are listed as well as the country; "remote" is special and matches remote jobs whatever their place.
+-- towns are listed as well as the country. "Remote" matches only a location that is just "Remote": a remote job
+-- listed for another country ("Brazil (Remote)") usually requires living there.
 insert into me.profile (title_keywords, excluded_keywords, work_modes, places, muted_company_ids,
                         quiet_hours_start, quiet_hours_end, merge_window_minutes, version)
-values (array['engineer', 'developer', 'software', 'backend', 'back end', 'full stack', 'fullstack', 'platform',
-              'devops', 'data engineer', 'programador', 'engenheiro'],
+values (array['engineer', 'developer', 'software', 'backend', 'back end', 'full stack', 'fullstack', 'devops',
+              'data engineer', 'programador', 'programadora', 'desenvolvedor', 'desenvolvedora', 'engenheiro',
+              'engenheira'],
         array[]::text[],
         array['remote', 'hybrid', 'onsite'],
-        array['Portugal', 'Remote', 'Lisboa', 'Lisbon', 'Porto', 'Braga', 'Viana do Castelo', 'Aveiro', 'Coimbra'],
+        array['Portugal', 'Remote', 'EU', 'Europe', 'Lisboa', 'Lisbon', 'Porto', 'Braga', 'Viana do Castelo', 'Aveiro', 'Coimbra'],
         array[]::text[],
         '23:00', '08:00', 10, 1);
 

@@ -220,10 +220,19 @@ class ApiContractTest {
         ((ObjectNode) badTime.get("quietHours")).put("end", "25:00");
         ObjectNode missingField = (ObjectNode) getJson("/api/profile");
         missingField.remove("places");
+        ObjectNode blankItem = (ObjectNode) getJson("/api/profile");
+        blankItem.putArray("titleKeywords").add(" ");
+        ObjectNode tooMany = (ObjectNode) getJson("/api/profile");
+        var places = tooMany.putArray("places");
+        for (int i = 0; i <= 100; i++) {
+            places.add("Place " + i);
+        }
 
         assertEquals(400, put("/api/profile", unknownMode).statusCode());
         assertEquals(400, put("/api/profile", badTime).statusCode());
         assertEquals(400, put("/api/profile", missingField).statusCode());
+        assertEquals(400, put("/api/profile", blankItem).statusCode());
+        assertEquals(400, put("/api/profile", tooMany).statusCode());
         assertEquals(1, getJson("/api/profile").get("version").asInt());
     }
 
@@ -249,8 +258,11 @@ class ApiContractTest {
     void the_api_role_may_not_add_or_remove_profiles() {
         var api = new JdbcTemplate(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "tacho_api", API_PASSWORD));
 
-        var refused = assertThrows(DataAccessException.class, () -> api.update("delete from me.profile"));
-        assertEquals("42501", ((SQLException) refused.getMostSpecificCause()).getSQLState());
+        var deleteRefused = assertThrows(DataAccessException.class, () -> api.update("delete from me.profile"));
+        var insertRefused = assertThrows(DataAccessException.class,
+                () -> api.update("insert into me.profile select * from me.profile"));
+        assertEquals("42501", ((SQLException) deleteRefused.getMostSpecificCause()).getSQLState());
+        assertEquals("42501", ((SQLException) insertRefused.getMostSpecificCause()).getSQLState());
     }
 
     private static List<String> jobIds(JsonNode jobs) {

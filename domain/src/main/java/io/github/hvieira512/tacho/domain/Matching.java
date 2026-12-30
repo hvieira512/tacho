@@ -14,10 +14,13 @@ import java.util.Set;
  * jobs are read, never stored: events describe the market, never Hugo.
  *
  * <p>Words are compared whole, ignoring case, accents and punctuation: "full stack" finds "Full-Stack", "lisboa"
- * finds "Lisboa, Portugal", but "java" doesn't find "JavaScript". The feed gives only title, places and work mode,
+ * finds "Lisboa, Portugal", but "java" doesn't find "JavaScript". {@code +} and {@code #} count as letters, so
+ * "C++" and "C#" stay keywords of their own. The feed gives only title, places and work mode,
  * so those are all the filters look at; stack and seniority come with the description parser.
  */
 public final class Matching {
+
+    private static final String REMOTE = " remote ";
 
     private Matching() {}
 
@@ -68,20 +71,25 @@ public final class Matching {
         }
 
         if (!filters.places().isEmpty()) {
-            place(locations, workMode, filters.places()).ifPresentOrElse(passed::add,
+            place(locations, filters.places()).ifPresentOrElse(passed::add,
                     () -> failed.add("no place matches"));
         }
 
         return failed.isEmpty() ? new Match(true, passed) : new Match(false, failed);
     }
 
-    /** Why the places pass, if they do. A job with several places passes if any one does. */
-    private static Optional<String> place(List<String> locations, WorkMode workMode, List<String> places) {
-        if (workMode == WorkMode.REMOTE && places.stream().anyMatch(place -> words(place).equals(" remote "))) {
-            return Optional.of("remote");
-        }
+    /**
+     * Why the places pass, if they do. A job with several places passes if any one does. Remote jobs follow the same
+     * rule: a remote role listed for another country usually requires living there, so "Brazil (Remote)" is
+     * outside and "Portugal (Remote)" inside. The place "Remote" matches only a location that is just "Remote".
+     */
+    private static Optional<String> place(List<String> locations, List<String> places) {
         for (String location : locations) {
-            if (firstFound(places, words(location)).isPresent()) {
+            String normalLocation = words(location);
+            boolean found = places.stream().map(Matching::words).anyMatch(place -> place.equals(REMOTE)
+                    ? normalLocation.equals(REMOTE)
+                    : !place.isBlank() && normalLocation.contains(place));
+            if (found) {
                 return Optional.of("in " + location);
             }
         }
@@ -97,11 +105,11 @@ public final class Matching {
     }
 
     /**
-     * Lower case, no accents, every run of non-letters and non-digits one space, with a space at each end, so a
+     * Lower case, no accents, every run of characters other than letters, digits, + and # one space, with a space at each end, so a
      * plain {@code contains} only finds whole words.
      */
     private static String words(String text) {
         String noAccents = Normalizer.normalize(text, Normalizer.Form.NFD).replaceAll("\\p{M}", "");
-        return " " + noAccents.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").strip() + " ";
+        return " " + noAccents.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}+#]+", " ").strip() + " ";
     }
 }

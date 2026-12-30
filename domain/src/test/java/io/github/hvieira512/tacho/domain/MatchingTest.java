@@ -85,14 +85,26 @@ class MatchingTest {
     }
 
     @Test
-    void the_remote_work_mode_counts_as_remote_wherever_the_place() {
-        assertEquals(new Match(true, List.of("title has \"engineer\"", "remote work", "remote")),
-                match("Engineer", List.of("Berlin"), WorkMode.REMOTE));
+    void a_remote_job_must_still_be_in_one_of_the_places() {
+        assertEquals(new Match(false, List.of("no place matches")),
+                match("Engineer", List.of("Brazil (Remote)"), WorkMode.REMOTE));
+        assertEquals(new Match(true, List.of("title has \"engineer\"", "remote work", "in Portugal (Remote)")),
+                match("Engineer", List.of("Portugal (Remote)"), WorkMode.REMOTE));
     }
 
     @Test
-    void a_place_called_remote_counts_as_remote_whatever_the_work_mode() {
-        assertEquals(true, match("Engineer", List.of("Remote - EU"), WorkMode.UNKNOWN).matches());
+    void the_place_remote_matches_only_a_location_that_is_just_remote() {
+        assertEquals(true, match("Engineer", List.of("Remote"), WorkMode.REMOTE).matches());
+        assertEquals(false, match("Engineer", List.of("Remote - US"), WorkMode.REMOTE).matches());
+    }
+
+    @Test
+    void plus_and_hash_are_part_of_a_word() {
+        var filters = new Filters(List.of("C++", "C#"), List.of(), Set.of(), List.of());
+
+        assertEquals(true, Matching.match("C++ Developer", List.of(), WorkMode.ONSITE, filters).matches());
+        assertEquals(true, Matching.match("C# Engineer", List.of(), WorkMode.ONSITE, filters).matches());
+        assertEquals(false, Matching.match("C Developer", List.of(), WorkMode.ONSITE, filters).matches());
     }
 
     @Test

@@ -10,7 +10,7 @@ import java.util.stream.Collectors;
 
 /**
  * The profile as {@code openapi.yaml} describes it. Checked when Jackson builds it, so a PUT with a bad body is a
- * 400 before any SQL runs.
+ * 400 before any SQL runs. Fields it doesn't know are ignored, as Spring Boot's Jackson does by default.
  */
 record Profile(
         Integer version,
@@ -24,14 +24,16 @@ record Profile(
 
     private static final Set<String> WORK_MODES = Set.of("remote", "hybrid", "onsite");
 
+    /** Far more than anyone types into Settings; stops a runaway client from storing megabytes. */
+    private static final int MAX_ITEMS = 100;
+
     Profile {
         Objects.requireNonNull(version, "version");
-        // copyOf also refuses a null inside the list.
-        titleKeywords = List.copyOf(Objects.requireNonNull(titleKeywords, "titleKeywords"));
-        excludedKeywords = List.copyOf(Objects.requireNonNull(excludedKeywords, "excludedKeywords"));
-        workModes = List.copyOf(Objects.requireNonNull(workModes, "workModes"));
-        places = List.copyOf(Objects.requireNonNull(places, "places"));
-        mutedCompanyIds = List.copyOf(Objects.requireNonNull(mutedCompanyIds, "mutedCompanyIds"));
+        titleKeywords = checked("titleKeywords", titleKeywords);
+        excludedKeywords = checked("excludedKeywords", excludedKeywords);
+        workModes = checked("workModes", workModes);
+        places = checked("places", places);
+        mutedCompanyIds = checked("mutedCompanyIds", mutedCompanyIds);
         Objects.requireNonNull(quietHours, "quietHours");
         Objects.requireNonNull(mergeWindowMinutes, "mergeWindowMinutes");
         if (!WORK_MODES.containsAll(workModes) || Set.copyOf(workModes).size() != workModes.size()) {
@@ -40,6 +42,15 @@ record Profile(
         if (mergeWindowMinutes < 0 || mergeWindowMinutes > 1440) {
             throw new IllegalArgumentException("mergeWindowMinutes: 0 to 1440");
         }
+    }
+
+    /** A copy, refusing a missing list, more than {@link #MAX_ITEMS} items, or a null or blank item. */
+    private static List<String> checked(String name, List<String> items) {
+        Objects.requireNonNull(items, name);
+        if (items.size() > MAX_ITEMS || items.stream().anyMatch(item -> item == null || item.isBlank())) {
+            throw new IllegalArgumentException(name + ": at most " + MAX_ITEMS + " items, none blank");
+        }
+        return List.copyOf(items);
     }
 
     Filters filters() {

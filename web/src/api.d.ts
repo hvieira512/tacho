@@ -60,19 +60,20 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** @description The API ignores fields it doesn't know in a PUT; it never returns any. */
         Profile: {
             /** @description Goes up by one on every save. */
             version: number;
             /** @description A job matches only if its title has one of these, as whole words, ignoring case and accents. Empty for any title. */
-            titleKeywords: string[];
+            titleKeywords: components["schemas"]["NonBlank"][];
             /** @description A job whose title has any of these is hidden. */
-            excludedKeywords: string[];
+            excludedKeywords: components["schemas"]["NonBlank"][];
             /** @description The work modes wanted; a job whose posting doesn't say always passes. Empty for any. */
             workModes: ("remote" | "hybrid" | "onsite")[];
-            /** @description A job matches if any of its places names one of these. "Remote" also matches every remote job. A job that names no place always passes. Empty for anywhere. */
-            places: string[];
+            /** @description A job matches if any of its places names one of these, remote jobs included: "Brazil (Remote)" is in Brazil. "Remote" matches only a place that is just "Remote". A job that names no place always passes. Empty for anywhere. */
+            places: components["schemas"]["NonBlank"][];
             /** @description Companies whose jobs still show and match, but never alert. */
-            mutedCompanyIds: string[];
+            mutedCompanyIds: components["schemas"]["NonBlank"][];
             /** @description No alerts between these times, Europe/Lisbon; a start after the end runs over midnight. */
             quietHours: {
                 start: components["schemas"]["TimeOfDay"];
@@ -81,6 +82,7 @@ export interface components {
             /** @description Alerts this close together become one push. */
             mergeWindowMinutes: number;
         };
+        NonBlank: string;
         /** @example 23:00 */
         TimeOfDay: string;
         Job: components["schemas"]["JobFacts"];

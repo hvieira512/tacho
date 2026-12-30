@@ -1,5 +1,6 @@
 package io.github.hvieira512.tacho.projector;
 
+import io.github.hvieira512.tacho.events.JobDiscovered;
 import io.github.hvieira512.tacho.events.JobFacts;
 import io.github.hvieira512.tacho.events.JobPosted;
 import io.github.hvieira512.tacho.persistence.ConsumerOffset;
@@ -51,6 +52,11 @@ public class Projection {
                 JobPosted posted = JSON.treeToValue(event, JobPosted.class);
                 project(record, "posted", posted.jobId(), posted.boardId(), posted.companyId(), posted.version(),
                         posted.detectedAt(), posted.sourceDate(), posted.facts());
+            }
+            case "job.discovered" -> {
+                JobDiscovered found = JSON.treeToValue(event, JobDiscovered.class);
+                project(record, "discovered", found.jobId(), found.boardId(), found.companyId(), found.version(),
+                        found.detectedAt(), found.sourceDate(), found.facts());
             }
             // A newer detector may send types this projector doesn't show yet; they don't change read.job today.
             default -> log.warn("Skipping event of unknown type '{}' at {}", type, where(record));

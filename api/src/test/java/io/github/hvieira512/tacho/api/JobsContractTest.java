@@ -50,7 +50,7 @@ class JobsContractTest {
         Flyway.configure()
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .locations("filesystem:../db/migration")
-                .placeholders(Map.of("projector_password", "unused", "api_password", API_PASSWORD))
+                .placeholders(Map.of("projector_password", "projector-test", "poller_password", "poller-test", "api_password", API_PASSWORD))
                 .load()
                 .migrate();
     }

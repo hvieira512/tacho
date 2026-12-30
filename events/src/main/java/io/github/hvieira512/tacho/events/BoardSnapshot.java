@@ -24,9 +24,14 @@ public sealed interface BoardSnapshot {
 
     Instant takenAt();
 
-    /** The whole job list. Only a complete one may close jobs. */
+    /**
+     * The whole job list. Only a complete one may close jobs.
+     *
+     * @param companyId the board's company; null only in snapshots written before the field existed
+     */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    record Full(String snapshotId, String boardId, Instant takenAt, boolean complete, List<Job> jobs)
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record Full(String snapshotId, String boardId, String companyId, Instant takenAt, boolean complete, List<Job> jobs)
             implements BoardSnapshot {
 
         public Full {

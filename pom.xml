@@ -12,8 +12,11 @@
     <modules>
         <module>events</module>
         <module>domain</module>
+        <module>detector</module>
+        <module>readers</module>
         <module>persistence</module>
         <module>projector</module>
+        <module>poller</module>
         <module>api</module>
     </modules>
 
@@ -27,6 +30,11 @@
             <dependency>
                 <groupId>io.github.hvieira512.tacho</groupId>
                 <artifactId>events</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.hvieira512.tacho</groupId>
+                <artifactId>readers</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
@@ -47,6 +55,16 @@
                 <groupId>com.networknt</groupId>
                 <artifactId>json-schema-validator</artifactId>
                 <version>3.0.9</version>
+            </dependency>
+            <dependency>
+                <groupId>com.squareup.okhttp3</groupId>
+                <artifactId>okhttp-jvm</artifactId>
+                <version>5.5.1</version>
+            </dependency>
+            <dependency>
+                <groupId>com.squareup.okhttp3</groupId>
+                <artifactId>mockwebserver3</artifactId>
+                <version>5.5.1</version>
             </dependency>
             <dependency>
                 <groupId>com.tngtech.archunit</groupId>

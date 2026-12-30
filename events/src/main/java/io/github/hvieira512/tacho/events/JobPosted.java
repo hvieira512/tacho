@@ -22,7 +22,7 @@ public record JobPosted(
         int version,
         Instant detectedAt,
         String sourceDate,
-        JobFacts facts) {
+        JobFacts facts) implements JobEvent {
 
     // Fail at the boundary, not three programs later: the schema's required fields may not be missing.
     public JobPosted {

@@ -277,6 +277,8 @@ class EndToEndTest {
             admin.createTopics(List.of(
                     topic("board.snapshots", 6, "7776000000", common),
                     topic("job.events", 6, "-1", common),
+                    new NewTopic("board.events", 3, (short) 1).configs(Map.of("retention.ms", "-1", "compression.type", "zstd")),
+                    new NewTopic("board.status", 3, (short) 1).configs(Map.of("cleanup.policy", "compact", "compression.type", "zstd")),
                     topic("dlq.board.snapshots", 1, "2592000000", common))).all().get();
         }
     }

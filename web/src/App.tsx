@@ -1,20 +1,63 @@
-import { useEffect, useState } from 'react'
+import { type Ref, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { components } from './api'
 
 type Job = components['schemas']['Job']
+type JobDetail = components['schemas']['JobDetail']
 
-type State =
+type ListState =
   | { status: 'loading' }
   | { status: 'error' }
   | { status: 'loaded'; jobs: Job[] }
 
-const postedDate = new Intl.DateTimeFormat('pt-PT', {
+type JobState =
+  | { status: 'loading' }
+  | { status: 'error' }
+  | { status: 'notFound' }
+  | { status: 'loaded'; job: JobDetail }
+
+const day = new Intl.DateTimeFormat('pt-PT', {
   dateStyle: 'medium',
   timeZone: 'Europe/Lisbon',
 })
 
+const dayAndTime = new Intl.DateTimeFormat('pt-PT', {
+  dateStyle: 'medium',
+  timeStyle: 'short',
+  timeZone: 'Europe/Lisbon',
+})
+
+// The address picks the view: #/jobs/<encoded id> is one job, anything else is the list.
+// A hash rather than a path: plain links and the browser's back and forward buttons just work,
+// with no router library and nothing for a server to map back to index.html.
+function onHashChange(callback: () => void) {
+  window.addEventListener('hashchange', callback)
+  return () => window.removeEventListener('hashchange', callback)
+}
+
+function jobHref(jobId: string) {
+  return `#/jobs/${encodeURIComponent(jobId)}`
+}
+
+function jobIdFrom(hash: string) {
+  const match = /^#\/jobs\/(.+)$/.exec(hash)
+  if (!match) return null
+  try {
+    return decodeURIComponent(match[1])
+  } catch {
+    // A malformed address (a lone '%') is still an id we don't know: let the API answer 404.
+    return match[1]
+  }
+}
+
 export default function App() {
-  const [state, setState] = useState<State>({ status: 'loading' })
+  const hash = useSyncExternalStore(onHashChange, () => window.location.hash)
+  const jobId = jobIdFrom(hash)
+  // key: a different job is a fresh page, not the previous one's state.
+  return jobId === null ? <JobList /> : <JobPage key={jobId} jobId={jobId} />
+}
+
+function JobList() {
+  const [state, setState] = useState<ListState>({ status: 'loading' })
 
   useEffect(() => {
     // Aborting on cleanup stops a stale response from landing after unmount
@@ -59,25 +102,126 @@ export default function App() {
   )
 }
 
-function JobItem({ job }: { job: Job }) {
+function facts(job: Job) {
   const workMode =
     job.workMode === 'unknown' ? 'work mode unknown' : job.workMode
+  return [job.companyName, job.locations.join(', '), workMode]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+function OriginalPosting({ url }: { url: string }) {
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer">
+      original posting ↗
+    </a>
+  )
+}
+
+function JobItem({ job }: { job: Job }) {
   return (
     <li>
-      <a href={job.url} target="_blank" rel="noopener noreferrer">
+      <a className="title" href={jobHref(job.jobId)}>
         {job.title}
       </a>
-      <p>
-        {[job.companyName, job.locations.join(', '), workMode]
-          .filter(Boolean)
-          .join(' · ')}
-      </p>
+      <p>{facts(job)}</p>
       <p>
         Posted{' '}
-        <time dateTime={job.postedAt}>
-          {postedDate.format(new Date(job.postedAt))}
-        </time>
+        <time dateTime={job.postedAt}>{day.format(new Date(job.postedAt))}</time>
+        {' · '}
+        <OriginalPosting url={job.url} />
       </p>
     </li>
+  )
+}
+
+function JobPage({ jobId }: { jobId: string }) {
+  const [state, setState] = useState<JobState>({ status: 'loading' })
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  // A hash change keeps the list's scroll position and focus; a new page should start at its top, and
+  // focusing the heading tells a screen reader user that the page changed.
+  useEffect(() => window.scrollTo(0, 0), [])
+  useEffect(() => heading.current?.focus(), [state.status])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const path = `/api/jobs/${encodeURIComponent(jobId)}`
+    fetch(path, { signal: controller.signal })
+      .then((response) => {
+        if (response.status === 404) return null
+        if (!response.ok) throw new Error(`GET ${path}: ${response.status}`)
+        return response.json()
+      })
+      .then((job: unknown) => {
+        if (job === null) {
+          setState({ status: 'notFound' })
+          return
+        }
+        if (typeof job !== 'object' || !Array.isArray((job as JobDetail).timeline))
+          throw new Error(`GET ${path}: not a job`)
+        setState({ status: 'loaded', job: job as JobDetail })
+      })
+      .catch((error: unknown) => {
+        if (controller.signal.aborted) return
+        console.error(error)
+        setState({ status: 'error' })
+      })
+    return () => controller.abort()
+  }, [jobId])
+
+  return (
+    <main>
+      <p>
+        <a href="#/">← All jobs</a>
+      </p>
+      {state.status === 'loading' && <p role="status">Loading the job…</p>}
+      {state.status === 'error' && (
+        <p role="alert">Couldn't load this job. Try again in a moment.</p>
+      )}
+      {state.status === 'notFound' && (
+        <>
+          <h1 tabIndex={-1} ref={heading}>
+            Job not found
+          </h1>
+          <p>Tacho has no job with this address.</p>
+        </>
+      )}
+      {state.status === 'loaded' && <JobView job={state.job} heading={heading} />}
+    </main>
+  )
+}
+
+function JobView({ job, heading }: { job: JobDetail; heading: Ref<HTMLHeadingElement> }) {
+  return (
+    <>
+      <h1 tabIndex={-1} ref={heading}>
+        {job.title}
+      </h1>
+      <p className="facts">{facts(job)}</p>
+      <p className="facts">
+        Posted{' '}
+        <time dateTime={job.postedAt}>{day.format(new Date(job.postedAt))}</time>
+        {' · '}
+        {job.status === 'open' ? 'Open' : 'Closed'}
+        {job.closedAt !== null && (
+          <>
+            {' '}
+            <time dateTime={job.closedAt}>{day.format(new Date(job.closedAt))}</time>
+          </>
+        )}
+        {' · '}
+        <OriginalPosting url={job.url} />
+      </p>
+      <h2>Timeline</h2>
+      <ol className="timeline">
+        {job.timeline.map((entry) => (
+          <li key={entry.version}>
+            <time dateTime={entry.at}>{dayAndTime.format(new Date(entry.at))}</time>{' '}
+            {entry.summary}
+          </li>
+        ))}
+      </ol>
+    </>
   )
 }

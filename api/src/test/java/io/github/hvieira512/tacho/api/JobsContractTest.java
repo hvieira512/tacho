@@ -2,6 +2,7 @@ package io.github.hvieira512.tacho.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.networknt.schema.Error;
 import com.networknt.schema.Schema;
@@ -41,8 +42,10 @@ class JobsContractTest {
     private static final String API_PASSWORD = "api-test";
     // The contract lives at the repository root, shared with the web app; Maven runs tests from the module folder.
     private static final Path OPENAPI = Path.of("../openapi.yaml").toAbsolutePath().normalize();
-    private static final String RESPONSE_SCHEMA =
+    private static final String LIST_SCHEMA =
             "#/paths/~1api~1jobs/get/responses/200/content/application~1json/schema";
+    private static final String DETAIL_SCHEMA =
+            "#/paths/~1api~1jobs~1{jobId}/get/responses/200/content/application~1json/schema";
     private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18.7");
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -74,9 +77,14 @@ class JobsContractTest {
     @BeforeEach
     void seed() {
         owner.update("delete from read.job");
+        owner.update("delete from read.job_event");
         insertJob("greenhouse:soficonv:1", "Backend Engineer", "{Porto,Lisboa}", "2026-12-01T09:00:00Z", "open");
         insertJob("greenhouse:riskified:2", "Data Engineer", "{}", "2026-12-20T09:00:00Z", "open");
         insertJob("greenhouse:soficonv:3", "Closed Role", "{Porto}", "2026-12-25T09:00:00Z", "closed");
+        owner.update("update read.job set closed_at = '2026-12-28T10:00:00Z', version = 2 where job_id = 'greenhouse:soficonv:3'");
+        // Inserted newest first, so the test sees the API sort them.
+        insertEvent("greenhouse:soficonv:3", 2, "job.closed", "2026-12-28T10:00:00Z", "closed: vanished");
+        insertEvent("greenhouse:soficonv:3", 1, "job.posted", "2026-12-25T09:00:00Z", "posted");
     }
 
     @Test
@@ -84,7 +92,7 @@ class JobsContractTest {
         JsonNode body = getJobs();
 
         // Job lists every field as required and allows no others, so this also checks the field set exactly.
-        assertEquals(List.of(), validate(body));
+        assertEquals(List.of(), validate(body, LIST_SCHEMA));
     }
 
     @Test
@@ -93,7 +101,7 @@ class JobsContractTest {
         ((ObjectNode) body.get(0)).put("status", "open");
 
         // Job reaches its fields through allOf, so it relies on unevaluatedProperties to refuse extra ones.
-        assertEquals(1, validate(body).size());
+        assertEquals(1, validate(body, LIST_SCHEMA).size());
     }
 
     @Test
@@ -109,6 +117,43 @@ class JobsContractTest {
     }
 
     @Test
+    void a_closed_job_with_its_timeline_matches_openapi_yaml() throws Exception {
+        JsonNode body = getJob("greenhouse%3Asoficonv%3A3");
+
+        assertEquals(List.of(), validate(body, DETAIL_SCHEMA));
+        assertEquals("Closed Role", body.get("title").asString());
+        assertEquals("Sofico", body.get("companyName").asString());
+        assertEquals("closed", body.get("status").asString());
+        assertEquals("2026-12-28T10:00:00Z", body.get("closedAt").asString());
+        assertEquals(List.of("posted", "closed: vanished"),
+                body.get("timeline").valueStream().map(entry -> entry.get("summary").asString()).toList());
+        JsonNode closed = body.get("timeline").get(1);
+        assertEquals("job.closed", closed.get("type").asString());
+        assertEquals("2026-12-28T10:00:00Z", closed.get("at").asString());
+        assertEquals(2, closed.get("version").asInt());
+    }
+
+    @Test
+    void an_open_job_has_a_null_closed_at_and_matches_openapi_yaml() throws Exception {
+        JsonNode body = getJob("greenhouse%3Asoficonv%3A1");
+
+        assertEquals(List.of(), validate(body, DETAIL_SCHEMA));
+        assertEquals("open", body.get("status").asString());
+        assertTrue(body.get("closedAt").isNull());
+        assertEquals(0, body.get("timeline").size());
+    }
+
+    @Test
+    void the_id_may_be_sent_with_its_colons_raw() throws Exception {
+        assertEquals(getJob("greenhouse%3Asoficonv%3A1"), getJob("greenhouse:soficonv:1"));
+    }
+
+    @Test
+    void an_unknown_job_is_404() throws Exception {
+        assertEquals(404, get("/api/jobs/greenhouse%3Asoficonv%3A999").statusCode());
+    }
+
+    @Test
     void the_api_role_cannot_write() {
         var api = new JdbcTemplate(new DriverManagerDataSource(POSTGRES.getJdbcUrl(), "tacho_api", API_PASSWORD));
 
@@ -118,20 +163,33 @@ class JobsContractTest {
     }
 
     private JsonNode getJobs() throws Exception {
-        HttpResponse<String> response = HttpClient.newHttpClient().send(
-                HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/api/jobs")).build(),
+        return getJson("/api/jobs");
+    }
+
+    /** The id goes into the path exactly as given, so a test chooses whether its ':' are encoded. */
+    private JsonNode getJob(String idInPath) throws Exception {
+        return getJson("/api/jobs/" + idInPath);
+    }
+
+    private HttpResponse<String> get(String path) throws Exception {
+        return HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).build(),
                 HttpResponse.BodyHandlers.ofString());
+    }
+
+    private JsonNode getJson(String path) throws Exception {
+        HttpResponse<String> response = get(path);
         assertEquals(200, response.statusCode());
         assertEquals("application/json", response.headers().firstValue("Content-Type").orElseThrow());
         return JSON.readTree(response.body());
     }
 
-    private static List<Error> validate(JsonNode body) {
+    private static List<Error> validate(JsonNode body, String schemaPointer) {
         // The validator may read the local contract file, never the network. OpenAPI 3.1 schemas are JSON Schema 2020-12.
         SchemaRegistry registry = SchemaRegistry.withDefaultDialect(SpecificationVersion.DRAFT_2020_12,
                 builder -> builder.schemaLoader(loader -> loader.fetchRemoteResources()
                         .allow(iri -> iri.toString().startsWith("file:"))));
-        Schema schema = registry.getSchema(SchemaLocation.of(OPENAPI.toUri() + RESPONSE_SCHEMA));
+        Schema schema = registry.getSchema(SchemaLocation.of(OPENAPI.toUri() + schemaPointer));
         // Formats (date-time, uri) are only notes by default in 2020-12; the contract means them, so check them.
         return schema.validate(body, context -> context.executionConfig(config -> config.formatAssertionsEnabled(true)));
     }
@@ -145,5 +203,10 @@ class JobsContractTest {
                        ?::timestamptz, 'posted', ?, 1
                 from ref.board b where b.id = ?
                 """, jobId, title, jobId, locations, postedAt, postedAt, status, boardId);
+    }
+
+    private void insertEvent(String jobId, int version, String type, String detectedAt, String summary) {
+        owner.update("insert into read.job_event values (?, ?, ?, ?::timestamptz, ?)",
+                jobId, version, type, detectedAt, summary);
     }
 }

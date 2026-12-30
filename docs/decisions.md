@@ -54,7 +54,7 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 
 **Decision.** The projector saves the next offset of each partition in `read.consumer_offset`, in the same database transaction as the rows it writes. On start it seeks every partition to the saved offset (0 if none). Kafka keeps no position for it: no consumer group, `enable.auto.commit=false`, and `auto.offset.reset=none` so a saved position that no longer exists fails loudly instead of jumping ahead.
 
-**Why.** The rows and the position commit or roll back together, so they can never disagree: a crash at any moment means an event is either fully applied and passed, or not applied and read again. The version guard on top makes a resent event harmless, and stops the projector on a gap rather than skip an event.
+**Why.** The rows and the position commit or roll back together, so they can never disagree: a crash at any moment means an event is either fully applied and passed, or not applied and read again. The version guard on top makes a resent event harmless, and stops the projector on a gap rather than skip an event. A gap is the only thing that stops it: an event of a type it doesn't know is logged as a warning and passed, its offset saved like any other.
 
 **Rejected.** Committing offsets to Kafka after the database write: a crash between the two applies an event twice, and before it, the projector relies on the guard alone.
 
@@ -68,8 +68,8 @@ Choices that shape Tacho, each with why it was made and what was turned down. Ne
 
 ## 2026-12-30: When a job was posted
 
-**Decision.** `read.job.posted_at` is the site's own date when the event has one, else `detectedAt`, when Tacho first saw the job. A site date with a time is used as is; a plain date means the start of that day in Europe/Lisbon. Any other form stops the projector. The site's date is also kept exactly as sent in `source_date`.
+**Decision.** `read.job.posted_at` is the site's own date when the event has one, else `detectedAt`, when Tacho first saw the job. A site date with a time is used as is; a plain date means the start of that day in Europe/Lisbon. A date in any other form falls back to `detectedAt` with a warning. The site's date is also kept exactly as sent in `source_date`.
 
 **Why.** The screens sort by one moment per job. The site knows best when it published; Tacho's first sighting is the honest fallback. Lisbon because that is where the user reads the dates.
 
-**Rejected.** Always using `detectedAt`: on a board's first check every old job would look brand new.
+**Rejected.** Always using `detectedAt`: on a board's first check every old job would look brand new. Stopping on an unreadable date: one odd date from one site would halt the whole read model.

@@ -1,10 +1,8 @@
 package io.github.hvieira512.tacho.projector;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.time.Instant;
-import java.time.format.DateTimeParseException;
 import org.junit.jupiter.api.Test;
 
 class PostedAtTest {
@@ -28,7 +26,8 @@ class PostedAtTest {
     }
 
     @Test
-    void anythingElseFailsLoudly() {
-        assertThrows(DateTimeParseException.class, () -> PostedAt.of("yesterday", DETECTED));
+    void aDateItCantReadFallsBackToWhenTachoFirstSawTheJob() {
+        assertEquals(DETECTED, PostedAt.of("yesterday", DETECTED));
+        assertEquals(DETECTED, PostedAt.of("2026-13-45", DETECTED));
     }
 }

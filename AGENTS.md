@@ -41,8 +41,8 @@ Use these as judgement, not ritual. When two pull in different directions, the o
 
 ## Modules and their rules
 
-- `events` depends on nothing. `domain` depends only on `events` and the JDK.
-- Frameworks (Spring, Kafka, JPA) stay out of `domain`. An ArchUnit test enforces this for `domain`, and `events` has no dependencies in its `pom.xml`; a red ArchUnit test is a design conversation, not an obstacle to work around.
+- `events` depends only on Jackson, which reads and writes its records as JSON. `domain` depends only on `events` and the JDK.
+- Frameworks (Spring, Kafka, JPA) stay out of `domain`. An ArchUnit test enforces this for `domain`, and `events` lists only Jackson in its `pom.xml`; a red ArchUnit test is a design conversation, not an obstacle to work around.
 - Beyond `events` and `domain`, which form the skeleton, a module is created by the PR that first puts real code in it.
 
 ## Tests

@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "job.closed, version 1",
+  "description": "A job is gone from its board. Carries no facts: the job's earlier events hold them. Unknown properties are allowed so fields can be added without breaking old readers.",
+  "type": "object",
+  "required": ["eventId", "type", "jobId", "boardId", "companyId", "version", "detectedAt", "reason", "lastSeenAt", "firstMissingAt", "schema"],
+  "properties": {
+    "eventId": { "type": "string", "minLength": 1, "description": "Hash of the event's content, so a resent event has the same id." },
+    "type": { "const": "job.closed" },
+    "jobId": { "type": "string", "minLength": 1 },
+    "boardId": { "type": "string", "minLength": 1 },
+    "companyId": { "type": "string", "minLength": 1 },
+    "snapshotId": { "type": "string", "minLength": 1, "description": "The snapshot that confirmed the close. Absent when no fetch closed it, as when its board was retired by hand." },
+    "version": { "type": "integer", "minimum": 2, "description": "A close always follows the job's first event, so it is at least 2." },
+    "detectedAt": { "type": "string", "format": "date-time", "description": "When the close was confirmed: the fetch time of the snapshot that confirmed it, or when the board was retired." },
+    "reason": { "type": "string", "minLength": 1, "description": "Known values: vanished (missing from complete checks), board_retired (its board was retired by hand). Left open like workMode: a reader treats any other value as unknown." },
+    "lastSeenAt": { "type": "string", "format": "date-time", "description": "The fetch time of the last snapshot that had the job." },
+    "firstMissingAt": { "type": "string", "format": "date-time", "description": "The first moment the job was known gone: the fetch time of the first complete snapshot without it, or when its board was retired. The job closed sometime between lastSeenAt and this." },
+    "schema": { "const": 1 }
+  }
+}

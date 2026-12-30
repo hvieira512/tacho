@@ -1,0 +1,13 @@
+{
+  "eventId": "sha256:5f9a3d7e1b0c4826",
+  "type": "job.closed",
+  "jobId": "workable:criticaltechworks:A1B2C3D4E5",
+  "boardId": "workable:criticaltechworks",
+  "companyId": "critical-techworks",
+  "version": 2,
+  "detectedAt": "2027-02-01T08:00:00Z",
+  "reason": "board_retired",
+  "lastSeenAt": "2027-01-31T22:30:00Z",
+  "firstMissingAt": "2027-02-01T08:00:00Z",
+  "schema": 1
+}

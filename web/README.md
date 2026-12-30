@@ -16,6 +16,17 @@ Other scripts:
 
 - `npm test` runs the tests once.
 - `npm run build` type-checks and builds into `dist/`.
+- `npm run serve` builds, then serves `dist/` on http://127.0.0.1:5173 with `/api` proxied like `npm run dev`. Only this build registers the service worker.
 - `npm run lint` runs oxlint.
 - `npm run gen:api` regenerates `src/api.d.ts` after `openapi.yaml` changes; commit the result.
 - `npm run check:api` fails if `src/api.d.ts` is out of date with `openapi.yaml`.
+
+## Installing it on the phone
+
+Android installs a web app, with its own icon and push alerts, only from a secure origin. `localhost` counts as one, so the phone reaches the laptop over USB as `localhost`:
+
+1. On the laptop: the API running, then `npm run serve` (port 5173; it stops rather than pick another).
+2. Phone plugged in with USB debugging on: `adb reverse tcp:5173 tcp:5173`.
+3. On the phone, Chrome: open http://localhost:5173, then menu → **Add to home screen** → **Install**.
+
+The installed app opens on its own, without the browser bar. With the laptop unreachable it still opens, from the cached shell, but the list can't load: job data is never cached.

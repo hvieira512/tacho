@@ -39,13 +39,15 @@ const fixtureApi: Plugin = {
 }
 
 const useFixture = process.env.USE_FIXTURE === '1'
+// 127.0.0.1, not localhost: the API listens on IPv4 loopback only, and localhost may resolve to ::1 first,
+// where something else can be listening on 8080.
+const proxy = { '/api': 'http://127.0.0.1:8080' }
 
 export default defineConfig({
   plugins: useFixture ? [react(), fixtureApi] : [react()],
-  server: useFixture
-    ? {}
-    // 127.0.0.1, not localhost: the API listens on IPv4 loopback only, and localhost may resolve to ::1 first,
-    // where something else can be listening on 8080.
-    : { proxy: { '/api': 'http://127.0.0.1:8080' } },
+  server: useFixture ? {} : { proxy },
+  // `npm run serve`: the built app on the same address as the dev server, so `adb reverse tcp:5173` reaches it.
+  // strictPort, so it fails instead of moving to another port the phone isn't forwarded to.
+  preview: { host: '127.0.0.1', port: 5173, strictPort: true, proxy },
   test: { environment: 'jsdom' },
 })

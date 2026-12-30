@@ -1,8 +1,6 @@
 package io.github.hvieira512.tacho.api;
 
-import io.github.hvieira512.tacho.domain.Matching;
 import io.github.hvieira512.tacho.domain.Matching.Filters;
-import io.github.hvieira512.tacho.events.WorkMode;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -47,8 +45,7 @@ class JobsController {
         }
         Filters filters = ProfileController.current(db).filters();
         return open.stream()
-                .filter(job -> Matching.match(job.title(), job.locations(), WorkMode.fromWireName(job.workMode()), filters)
-                        .matches())
+                .filter(job -> job.matches(filters))
                 .toList();
     }
 
@@ -81,7 +78,7 @@ class JobsController {
                 .list();
     }
 
-    private static Job job(ResultSet rs) throws SQLException {
+    static Job job(ResultSet rs) throws SQLException {
         return new Job(
                 rs.getString("job_id"),
                 rs.getString("title"),
@@ -93,7 +90,7 @@ class JobsController {
     }
 
     /** Null when the column is. */
-    private static Instant instant(ResultSet rs, String column) throws SQLException {
+    static Instant instant(ResultSet rs, String column) throws SQLException {
         var value = rs.getObject(column, OffsetDateTime.class);
         return value == null ? null : value.toInstant();
     }

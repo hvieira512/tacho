@@ -15,6 +15,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import org.flywaydb.core.Flyway;
@@ -48,6 +50,10 @@ class ApiContractTest {
             "#/paths/~1api~1jobs~1{jobId}/get/responses/200/content/application~1json/schema";
     private static final String PROFILE_SCHEMA =
             "#/paths/~1api~1profile/get/responses/200/content/application~1json/schema";
+    private static final String TODAY_SCHEMA =
+            "#/paths/~1api~1today/get/responses/200/content/application~1json/schema";
+    private static final String COMPANIES_SCHEMA =
+            "#/paths/~1api~1companies/get/responses/200/content/application~1json/schema";
     private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18.7");
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -265,6 +271,93 @@ class ApiContractTest {
         assertEquals("42501", ((SQLException) insertRefused.getMostSpecificCause()).getSQLState());
     }
 
+    @Test
+    void today_before_any_visit_lists_matching_jobs_events_newest_first_without_discovered() throws Exception {
+        insertEvent("greenhouse:soficonv:1", 1, "job.discovered", "2026-12-26T09:00:00Z", "discovered");
+        insertEvent("greenhouse:soficonv:1", 2, "job.changed", "2026-12-29T09:00:00Z", "title changed");
+        insertEvent("greenhouse:riskified:2", 1, "job.posted", "2026-12-27T09:00:00Z", "posted");
+        // Recorded last, for a job that doesn't match: the cursor still covers it.
+        insertEvent("greenhouse:soficonv:3", 3, "job.reopened", "2026-12-28T12:00:00Z", "reopened");
+
+        JsonNode body = getJson("/api/today");
+
+        assertEquals(List.of(), validate(body, TODAY_SCHEMA));
+        assertTrue(body.get("since").isNull());
+        assertEquals(recordedAt("greenhouse:soficonv:3", 3), Instant.parse(body.get("until").asString()));
+        assertEquals(List.of("title changed", "posted"),
+                body.get("entries").valueStream().map(entry -> entry.get("summary").asString()).toList());
+        JsonNode changed = body.get("entries").get(0);
+        assertEquals("greenhouse:soficonv:1", changed.get("jobId").asString());
+        assertEquals("Sofico", changed.get("companyName").asString());
+        assertEquals("job.changed", changed.get("type").asString());
+        assertEquals("2026-12-29T09:00:00Z", changed.get("at").asString());
+    }
+
+    @Test
+    void seen_moves_today_past_what_was_shown_and_a_later_event_still_shows() throws Exception {
+        insertEvent("greenhouse:riskified:2", 1, "job.posted", "2026-12-27T09:00:00Z", "posted");
+        String until = getJson("/api/today").get("until").asString();
+        // Written after the GET, before the POST, though detected earlier than anything shown: it must not be skipped.
+        insertEvent("greenhouse:riskified:2", 2, "job.changed", "2026-12-20T09:00:00Z", "title changed");
+
+        assertEquals(204, post("/api/today/seen", "{\"until\":\"" + until + "\"}").statusCode());
+
+        JsonNode body = getJson("/api/today");
+        assertEquals(List.of(), validate(body, TODAY_SCHEMA));
+        assertEquals(until, body.get("since").asString());
+        assertEquals(List.of("title changed"),
+                body.get("entries").valueStream().map(entry -> entry.get("summary").asString()).toList());
+    }
+
+    @Test
+    void seen_never_moves_back_nor_past_the_newest_event() throws Exception {
+        Instant newest = owner.queryForObject("select max(recorded_at) from read.job_event", OffsetDateTime.class)
+                .toInstant();
+
+        assertEquals(204, post("/api/today/seen", "{\"until\":\"2999-01-01T00:00:00Z\"}").statusCode());
+        assertEquals(newest, Instant.parse(getJson("/api/today").get("since").asString()));
+
+        assertEquals(204, post("/api/today/seen", "{\"until\":\"2026-12-01T00:00:00Z\"}").statusCode());
+        assertEquals(newest, Instant.parse(getJson("/api/today").get("since").asString()));
+    }
+
+    @Test
+    void seen_does_not_change_the_profile_version() throws Exception {
+        assertEquals(204, post("/api/today/seen", "{\"until\":\"2026-12-28T10:00:00Z\"}").statusCode());
+
+        assertEquals(1, getJson("/api/profile").get("version").asInt());
+    }
+
+    @Test
+    void seen_without_a_valid_until_is_400() throws Exception {
+        assertEquals(400, post("/api/today/seen", "{}").statusCode());
+        assertEquals(400, post("/api/today/seen", "{\"until\":\"yesterday\"}").statusCode());
+        assertTrue(getJson("/api/today").get("since").isNull());
+    }
+
+    @Test
+    void companies_list_the_watchlist_with_open_and_matching_counts_and_muted() throws Exception {
+        insertJob("greenhouse:soficonv:4", "Office Manager", "{Porto}", "2026-12-21T09:00:00Z", "open");
+        ObjectNode edit = (ObjectNode) getJson("/api/profile");
+        edit.putArray("mutedCompanyIds").add("sofico");
+        assertEquals(200, put("/api/profile", edit).statusCode());
+
+        JsonNode body = getJson("/api/companies");
+
+        assertEquals(List.of(), validate(body, COMPANIES_SCHEMA));
+        assertEquals(List.of("ComplyAdvantage", "Indicium AI", "Riskified", "Sofico", "Wellhub"),
+                body.valueStream().map(company -> company.get("name").asString()).toList());
+        JsonNode sofico = body.get(3);
+        assertEquals("sofico", sofico.get("id").asString());
+        // Two open (the closed one doesn't count); only the Backend Engineer matches.
+        assertEquals(2, sofico.get("openCount").asInt());
+        assertEquals(1, sofico.get("matchingCount").asInt());
+        assertTrue(sofico.get("muted").asBoolean());
+        JsonNode wellhub = body.get(4);
+        assertEquals(0, wellhub.get("openCount").asInt());
+        assertEquals(false, wellhub.get("muted").asBoolean());
+    }
+
     private static List<String> jobIds(JsonNode jobs) {
         return jobs.valueStream().map(job -> job.get("jobId").asString()).toList();
     }
@@ -278,6 +371,15 @@ class ApiContractTest {
                 HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                         .header("Content-Type", "application/json")
                         .PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)))
+                        .build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> post(String path, String json) throws Exception {
+        return HttpClient.newHttpClient().send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(json))
                         .build(),
                 HttpResponse.BodyHandlers.ofString());
     }
@@ -325,8 +427,16 @@ class ApiContractTest {
                 """, jobId, title, jobId, locations, postedAt, postedAt, status, boardId);
     }
 
+    private Instant recordedAt(String jobId, int version) {
+        return owner.queryForObject("select recorded_at from read.job_event where job_id = ? and version = ?",
+                OffsetDateTime.class, jobId, version).toInstant();
+    }
+
     private void insertEvent(String jobId, int version, String type, String detectedAt, String summary) {
-        owner.update("insert into read.job_event values (?, ?, ?, ?::timestamptz, ?)",
+        owner.update("""
+                insert into read.job_event (job_id, version, type, detected_at, summary)
+                values (?, ?, ?, ?::timestamptz, ?)
+                """,
                 jobId, version, type, detectedAt, summary);
     }
 }

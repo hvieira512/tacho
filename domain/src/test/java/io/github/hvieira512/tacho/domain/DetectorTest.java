@@ -6,8 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import io.github.hvieira512.tacho.domain.Detector.Detection;
+import io.github.hvieira512.tacho.events.BoardEvent;
 import io.github.hvieira512.tacho.events.BoardSnapshot;
 import io.github.hvieira512.tacho.events.BoardState;
+import io.github.hvieira512.tacho.events.BoardStatus;
 import io.github.hvieira512.tacho.events.BoardState.KnownJob;
 import io.github.hvieira512.tacho.events.CloseReason;
 import io.github.hvieira512.tacho.events.FactSource;
@@ -323,15 +325,135 @@ class DetectorTest {
     }
 
     @Test
-    void after_an_outage_a_job_gone_closes_between_the_last_check_that_saw_it_and_the_first_after() {
-        // Failed checks reach the detector as nothing at all.
+    void a_board_down_with_a_job_gone_when_it_returns_is_unreachable_recovers_and_closes_the_job_between() {
         BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
-        state = Detector.check(state, fullAt("s50", 50)).state();
+        state = Detector.check(state, failedAt("f10", 10)).state();
+        state = Detector.check(state, failedAt("f20", 20)).state();
+        Detection third = Detector.check(state, failedAt("f30", 30));
+        assertEquals(List.of(), third.events());
+        BoardEvent.Unreachable unreachable = assertInstanceOf(BoardEvent.Unreachable.class, third.boardEvents().getFirst());
+        assertEquals(minute(30), unreachable.at());
+        assertEquals(minute(10), unreachable.since());
+        state = Detector.check(third.state(), failedAt("f40", 40)).state();
 
-        JobClosed closed = (JobClosed) Detector.check(state, fullAt("s110", 110)).events().getFirst();
+        Detection back = Detector.check(state, fullAt("s50", 50));
+        assertEquals(List.of(), back.events());
+        BoardEvent.Recovered recovered = assertInstanceOf(BoardEvent.Recovered.class, back.boardEvents().getFirst());
+        assertEquals(minute(50), recovered.at());
 
+        JobClosed closed = (JobClosed) Detector.check(back.state(), fullAt("s110", 110)).events().getFirst();
         assertEquals(minute(0), closed.lastSeenAt());
         assertEquals(minute(50), closed.firstMissingAt());
+    }
+
+    @Test
+    void a_failed_check_counts_for_nothing() {
+        BoardState before = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
+
+        Detection failed = Detector.check(before, failedAt("f10", 10));
+        Detection next = Detector.check(failed.state(), fullAt("s20", 20, job("1", "Backend Engineer")));
+
+        assertEquals(List.of(), failed.events());
+        assertEquals(List.of(), failed.boardEvents());
+        assertEquals(before.jobs(), failed.state().jobs());
+        assertEquals(new BoardStatus(BOARD, minute(0), null), failed.status());
+        assertEquals(List.of(), next.events());
+        assertEquals(List.of(), next.boardEvents());
+        assertEquals(0, next.state().failedChecks());
+    }
+
+    @Test
+    void two_failures_and_a_good_check_start_the_count_again() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0)).state();
+        state = Detector.check(state, failedAt("f10", 10)).state();
+        state = Detector.check(state, failedAt("f20", 20)).state();
+        state = Detector.check(state, incompleteAt("s30", 30)).state();
+        state = Detector.check(state, failedAt("f40", 40)).state();
+
+        Detection detection = Detector.check(state, failedAt("f50", 50));
+
+        assertEquals(List.of(), detection.boardEvents());
+        assertEquals(minute(40), detection.state().failingSince());
+    }
+
+    @Test
+    void an_unreachable_board_is_unreachable_once_and_its_status_says_since_when() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0)).state();
+        state = Detector.check(state, failedAt("f10", 10)).state();
+        state = Detector.check(state, failedAt("f20", 20)).state();
+        Detection third = Detector.check(state, failedAt("f30", 30));
+
+        Detection fourth = Detector.check(third.state(), failedAt("f40", 40));
+
+        assertEquals(new BoardStatus(BOARD, minute(0), minute(10)), third.status());
+        assertEquals(third.boardEvents(), Detector.check(state, failedAt("f30", 30)).boardEvents());
+        assertEquals(List.of(), fourth.boardEvents());
+        assertEquals(new BoardStatus(BOARD, minute(0), minute(10)), fourth.status());
+    }
+
+    @Test
+    void any_answer_recovers_an_unreachable_board() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0)).state();
+        for (int minute = 10; minute <= 30; minute += 10) {
+            state = Detector.check(state, failedAt("f" + minute, minute)).state();
+        }
+
+        for (BoardSnapshot answer : List.of(incompleteAt("s40", 40), unchangedAt("s40", 40, "s0"), unchangedAt("s40", 40, "other"))) {
+            Detection detection = Detector.check(state, answer);
+
+            assertInstanceOf(BoardEvent.Recovered.class, detection.boardEvents().getFirst(), answer.toString());
+            assertEquals(new BoardStatus(BOARD, minute(40), null), detection.status());
+        }
+    }
+
+    @Test
+    void a_board_that_fails_from_its_first_check_has_no_good_check_and_discovers_once_it_answers() {
+        BoardState state = Detector.firstCheck(failedAt("f0", 0)).state();
+        state = Detector.check(state, failedAt("f10", 10)).state();
+        Detection third = Detector.check(state, failedAt("f20", 20));
+        assertEquals(new BoardStatus(BOARD, null, minute(0)), third.status());
+
+        Detection answered = Detector.check(third.state(), fullAt("s30", 30, job("1", "Backend Engineer")));
+
+        assertInstanceOf(BoardEvent.Recovered.class, answered.boardEvents().getFirst());
+        assertInstanceOf(JobDiscovered.class, answered.events().getFirst());
+    }
+
+    @Test
+    void after_a_gap_of_over_a_day_a_new_job_with_a_site_date_is_posted_and_one_without_is_discovered() {
+        // Tacho was off: no check at all for 25 hours.
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
+
+        Detection detection = Detector.check(state, fullAt("s1500", 25 * 60,
+                job("1", "Backend Engineer"), job("2", "Data Engineer"), withoutSiteDate(job("3", "QA Engineer"))));
+
+        assertInstanceOf(JobPosted.class, detection.events().get(0));
+        assertInstanceOf(JobDiscovered.class, detection.events().get(1));
+        assertEquals(List.of("greenhouse:riskified:2", "greenhouse:riskified:3"), jobIds(detection.events()));
+    }
+
+    @Test
+    void failed_checks_make_a_gap_too_and_a_day_or_less_is_not_one() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0)).state();
+        BoardState down = Detector.check(state, failedAt("f10", 10)).state();
+        down = Detector.check(down, failedAt("f1440", 24 * 60)).state();
+
+        assertInstanceOf(JobDiscovered.class, Detector.check(down, fullAt("s1450", 24 * 60 + 10,
+                withoutSiteDate(job("1", "Backend Engineer")))).events().getFirst());
+        assertInstanceOf(JobPosted.class, Detector.check(state, fullAt("s1440", 24 * 60,
+                withoutSiteDate(job("1", "Backend Engineer")))).events().getFirst());
+    }
+
+    @Test
+    void after_a_gap_a_job_gone_closes_between_the_last_check_before_and_the_first_complete_one_after() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"), job("2", "Data Engineer"))).state();
+        state = Detector.check(state, fullAt("s1500", 25 * 60, job("2", "Data Engineer"))).state();
+
+        JobClosed closed = (JobClosed) Detector.check(state, fullAt("s1560", 26 * 60, job("2", "Data Engineer"))).events().getFirst();
+
+        assertEquals("greenhouse:riskified:1", closed.jobId());
+        assertEquals(minute(0), closed.lastSeenAt());
+        assertEquals(minute(25 * 60), closed.firstMissingAt());
     }
 
     @Test
@@ -351,14 +473,14 @@ class DetectorTest {
     }
 
     @Test
-    void an_unchanged_marker_for_another_snapshot_gives_nothing() {
+    void an_unchanged_marker_for_another_snapshot_gives_no_job_events_and_only_counts_as_a_good_check() {
         BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
         state = Detector.check(state, fullAt("s10", 10)).state();
 
         Detection detection = Detector.check(state, unchangedAt("s70", 70, "s0"));
 
         assertEquals(List.of(), detection.events());
-        assertEquals(state, detection.state());
+        assertEquals(state.withHealth(minute(70), 0, null), detection.state());
     }
 
     @Test
@@ -500,6 +622,14 @@ class DetectorTest {
 
     private static BoardSnapshot.Full incompleteAt(String snapshotId, int minute, BoardSnapshot.Job... jobs) {
         return new BoardSnapshot.Full(snapshotId, BOARD, "riskified", minute(minute), false, List.of(jobs));
+    }
+
+    private static BoardSnapshot.Failed failedAt(String snapshotId, int minute) {
+        return new BoardSnapshot.Failed(snapshotId, BOARD, minute(minute), "HTTP 503");
+    }
+
+    private static BoardSnapshot.Job withoutSiteDate(BoardSnapshot.Job job) {
+        return new BoardSnapshot.Job(null, job.facts());
     }
 
     private static BoardSnapshot.Unchanged unchangedAt(String snapshotId, int minute, String sameAs) {

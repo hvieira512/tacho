@@ -1,7 +1,9 @@
 package io.github.hvieira512.tacho.domain;
 
+import io.github.hvieira512.tacho.events.BoardEvent;
 import io.github.hvieira512.tacho.events.BoardSnapshot;
 import io.github.hvieira512.tacho.events.BoardState;
+import io.github.hvieira512.tacho.events.BoardStatus;
 import io.github.hvieira512.tacho.events.BoardState.KnownJob;
 import io.github.hvieira512.tacho.events.CloseReason;
 import io.github.hvieira512.tacho.events.FactSource;
@@ -44,29 +46,46 @@ public final class Detector {
     /** The 30% guard ignores boards losing fewer jobs than this, where one job is already a big share. */
     private static final int GUARD_MIN_JOBS = 5;
 
+    /** Failed checks in a row, about half an hour at one every 10 minutes, before a board is unreachable. */
+    private static final int UNREACHABLE_AFTER = 3;
+
+    /** A longer time without a good check is a gap: new jobs with no site date are discovered, not posted. */
+    private static final Duration GAP = Duration.ofHours(24);
+
     private Detector() {}
 
-    /** The events a snapshot gives, and what to remember about the board afterwards. */
-    public record Detection(List<JobEvent> events, BoardState state) {
+    /**
+     * The job events and board events a snapshot gives, and what to remember about the board afterwards.
+     *
+     * @param boardEvents for {@code board.events}: unreachable or recovered, at most one
+     */
+    public record Detection(List<JobEvent> events, List<BoardEvent> boardEvents, BoardState state) {
 
         public Detection {
             events = List.copyOf(events);
+            boardEvents = List.copyOf(boardEvents);
+        }
+
+        /** The board's health after this check, for the compacted {@code board.status} topic. */
+        public BoardStatus status() {
+            return new BoardStatus(state.boardId(), state.lastGoodCheckAt(),
+                    state.failedChecks() >= UNREACHABLE_AFTER ? state.failingSince() : null);
         }
     }
 
     /**
      * A board's very first check: every job on it is discovered, not posted, because nobody knows when it went up.
      * Until a complete snapshot has been seen, later checks keep discovering, since an incomplete list may have left
-     * old jobs out.
+     * old jobs out. A first check that failed only starts counting failures.
      *
      * @throws IllegalArgumentException for an unchanged marker, which says nothing about a board never seen, or a
      *     full snapshot without its company
      */
     public static Detection firstCheck(BoardSnapshot snapshot) {
-        if (!(snapshot instanceof BoardSnapshot.Full full)) {
+        if (snapshot instanceof BoardSnapshot.Unchanged) {
             throw new IllegalArgumentException("board " + snapshot.boardId() + " has never been checked, so an unchanged marker can't be read");
         }
-        return detect(new BoardState(full.boardId(), false, List.of(), Map.of()), full);
+        return check(new BoardState(snapshot.boardId(), false, List.of(), Map.of()), snapshot);
     }
 
     /**
@@ -74,7 +93,13 @@ public final class Detector {
      * complete baseline yet. A known job whose facts differ from the last ones is changed, and a closed one that is
      * listed again is reopened, complete snapshot or not. Only complete checks close jobs: see {@link #closeMissing}.
      * An unchanged marker repeats the last complete snapshot at a later time; one that points anywhere else gives
-     * nothing.
+     * no job events.
+     *
+     * <p>A failed check never touches jobs: it only counts. The {@value #UNREACHABLE_AFTER}rd in a row makes the board
+     * unreachable, and the next check that gets any answer (full, incomplete or unchanged) recovers it. After more
+     * than 24 hours without a good check, whether the board was down or Tacho was off, a new job with no site date is
+     * discovered rather than posted: nobody knows when it went up. Jobs missing after such a gap close by the usual
+     * rules, between the last check that saw them and the first complete check without them.
      *
      * @throws IllegalArgumentException if the snapshot is for another board, or is full but has no company
      */
@@ -83,11 +108,33 @@ public final class Detector {
             throw new IllegalArgumentException("state is for board " + previous.boardId() + ", snapshot for " + snapshot.boardId());
         }
         return switch (snapshot) {
-            case BoardSnapshot.Unchanged unchanged -> unchanged.sameAs().equals(previous.lastCompleteSnapshotId())
-                    ? repeatLastComplete(previous, unchanged)
-                    : new Detection(List.of(), previous);
-            case BoardSnapshot.Full full -> detect(previous, full);
+            case BoardSnapshot.Failed failed -> failed(previous, failed);
+            case BoardSnapshot.Unchanged unchanged -> answered(previous, unchanged,
+                    unchanged.sameAs().equals(previous.lastCompleteSnapshotId())
+                            ? repeatLastComplete(previous, unchanged)
+                            : new Detection(List.of(), List.of(), previous));
+            case BoardSnapshot.Full full -> answered(previous, full, detect(previous, full));
         };
+    }
+
+    /** One more failed check in a row; the one that reaches {@value #UNREACHABLE_AFTER} makes the board unreachable. */
+    private static Detection failed(BoardState previous, BoardSnapshot.Failed failed) {
+        int failedChecks = previous.failedChecks() + 1;
+        Instant since = failedChecks == 1 ? failed.takenAt() : previous.failingSince();
+        List<BoardEvent> boardEvents = failedChecks == UNREACHABLE_AFTER
+                ? List.of(new BoardEvent.Unreachable(hash(List.of(previous.boardId(), "board.unreachable",
+                        failed.snapshotId(), since.toString())), previous.boardId(), failed.takenAt(), since))
+                : List.of();
+        return new Detection(List.of(), boardEvents, previous.withHealth(previous.lastGoodCheckAt(), failedChecks, since));
+    }
+
+    /** The board answered: a good check, which recovers the board if it was unreachable. */
+    private static Detection answered(BoardState previous, BoardSnapshot snapshot, Detection jobs) {
+        List<BoardEvent> boardEvents = previous.failedChecks() >= UNREACHABLE_AFTER
+                ? List.of(new BoardEvent.Recovered(hash(List.of(previous.boardId(), "board.recovered", snapshot.snapshotId())),
+                        previous.boardId(), snapshot.takenAt()))
+                : List.of();
+        return new Detection(jobs.events(), boardEvents, jobs.state().withHealth(snapshot.takenAt(), 0, null));
     }
 
     private static Detection detect(BoardState previous, BoardSnapshot.Full snapshot) {
@@ -99,6 +146,7 @@ public final class Detector {
         Set<String> inThisSnapshot = new HashSet<>();
         List<JobEvent> events = new ArrayList<>();
         Instant at = snapshot.takenAt();
+        boolean afterGap = previous.lastGoodCheckAt() != null && at.isAfter(previous.lastGoodCheckAt().plus(GAP));
         for (BoardSnapshot.Job job : snapshot.jobs()) {
             String jobId = snapshot.boardId() + ":" + job.facts().siteJobId();
             if (!inThisSnapshot.add(jobId)) {
@@ -106,7 +154,7 @@ public final class Detector {
             }
             KnownJob last = known.get(jobId);
             if (seen.add(jobId)) {
-                events.add(event(!previous.baselined(), jobId, snapshot, job));
+                events.add(event(!previous.baselined() || (afterGap && job.sourceDate() == null), jobId, snapshot, job));
                 known.put(jobId, KnownJob.seen(FIRST_VERSION, job.facts(), at));
             } else if (last == null) {
                 // Known from a state written before facts were kept: nothing to compare with, so this is the baseline.
@@ -129,7 +177,7 @@ public final class Detector {
             }
         }
         if (!snapshot.complete()) {
-            return new Detection(events, new BoardState(snapshot.boardId(), previous.baselined(), List.copyOf(seen), known,
+            return new Detection(events, List.of(), new BoardState(snapshot.boardId(), previous.baselined(), List.copyOf(seen), known,
                     previous.companyId(), previous.lastCompleteSnapshotId(), previous.heldSince()));
         }
         Set<String> missing = new TreeSet<>();
@@ -137,7 +185,7 @@ public final class Detector {
             if (closable(job) && !inThisSnapshot.contains(jobId)) missing.add(jobId);
         });
         Instant heldSince = closeMissing(previous, snapshot.snapshotId(), snapshot.companyId(), at, missing, known, events);
-        return new Detection(events, new BoardState(snapshot.boardId(), true, List.copyOf(seen), known,
+        return new Detection(events, List.of(), new BoardState(snapshot.boardId(), true, List.copyOf(seen), known,
                 snapshot.companyId(), snapshot.snapshotId(), heldSince));
     }
 
@@ -158,7 +206,7 @@ public final class Detector {
         });
         List<JobEvent> events = new ArrayList<>();
         Instant heldSince = closeMissing(previous, marker.snapshotId(), previous.companyId(), marker.takenAt(), missing, known, events);
-        return new Detection(events, new BoardState(previous.boardId(), previous.baselined(), previous.jobIds(), known,
+        return new Detection(events, List.of(), new BoardState(previous.boardId(), previous.baselined(), previous.jobIds(), known,
                 previous.companyId(), previous.lastCompleteSnapshotId(), heldSince));
     }
 

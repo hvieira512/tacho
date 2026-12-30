@@ -9,16 +9,21 @@ import io.github.hvieira512.tacho.domain.Detector.Detection;
 import io.github.hvieira512.tacho.events.BoardSnapshot;
 import io.github.hvieira512.tacho.events.BoardState;
 import io.github.hvieira512.tacho.events.BoardState.KnownJob;
+import io.github.hvieira512.tacho.events.CloseReason;
 import io.github.hvieira512.tacho.events.FactSource;
 import io.github.hvieira512.tacho.events.JobChanged;
+import io.github.hvieira512.tacho.events.JobClosed;
 import io.github.hvieira512.tacho.events.JobDiscovered;
 import io.github.hvieira512.tacho.events.JobEvent;
 import io.github.hvieira512.tacho.events.JobFacts;
 import io.github.hvieira512.tacho.events.JobPosted;
+import io.github.hvieira512.tacho.events.JobReopened;
 import io.github.hvieira512.tacho.events.WorkMode;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.Test;
 
 class DetectorTest {
@@ -38,7 +43,7 @@ class DetectorTest {
         assertEquals(1, first.version());
         assertEquals(NINE_FORTY, first.detectedAt());
         assertEquals(List.of("greenhouse:riskified:1", "greenhouse:riskified:2"), detection.state().jobIds());
-        assertEquals(new KnownJob(1, job("2", "Data Engineer").facts()), detection.state().jobs().get("greenhouse:riskified:2"));
+        assertEquals(KnownJob.seen(1, job("2", "Data Engineer").facts(), NINE_FORTY), detection.state().jobs().get("greenhouse:riskified:2"));
     }
 
     @Test
@@ -148,7 +153,7 @@ class DetectorTest {
         assertEquals(NINE_FORTY, changed.detectedAt());
         assertEquals(Map.of("title", new JobChanged.Change("Backend Engineer", "Senior Backend Engineer", FactSource.FEED)),
                 changed.changes());
-        assertEquals(new KnownJob(2, job("1", "Senior Backend Engineer").facts()),
+        assertEquals(KnownJob.seen(2, job("1", "Senior Backend Engineer").facts(), NINE_FORTY),
                 detection.state().jobs().get("greenhouse:riskified:1"));
     }
 
@@ -170,7 +175,7 @@ class DetectorTest {
         Detection detection = Detector.check(previous, full("s2", job("1", "Backend Engineer", List.of("Porto", "Lisbon"), "sha256:ab")));
 
         assertEquals(List.of(), detection.events());
-        assertEquals(previous, detection.state());
+        assertEquals(previous.jobs(), detection.state().jobs());
     }
 
     @Test
@@ -239,10 +244,233 @@ class DetectorTest {
 
         Detection baseline = Detector.check(withoutFacts, full("s2", job("1", "Backend Engineer")));
         assertEquals(List.of(), baseline.events());
-        assertEquals(new KnownJob(1, job("1", "Backend Engineer").facts()), baseline.state().jobs().get("greenhouse:riskified:1"));
+        assertEquals(KnownJob.seen(1, job("1", "Backend Engineer").facts(), NINE_FORTY), baseline.state().jobs().get("greenhouse:riskified:1"));
 
         Detection change = Detector.check(baseline.state(), full("s3", job("1", "Senior Backend Engineer")));
         assertEquals(2, ((JobChanged) change.events().getFirst()).version());
+    }
+
+    // Cases, check by check (domain doc). Checks are 10 minutes apart; minute 0 is the last check that listed the job.
+
+    @Test
+    void a_job_missing_from_complete_checks_closes_an_hour_after_it_first_went_missing() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"), job("2", "Data Engineer"))).state();
+        for (int minute = 10; minute < 70; minute += 10) {
+            Detection detection = Detector.check(state, fullAt("s" + minute, minute, job("2", "Data Engineer")));
+            assertEquals(List.of(), detection.events(), "closed too early, at minute " + minute);
+            state = detection.state();
+        }
+
+        Detection detection = Detector.check(state, fullAt("s70", 70, job("2", "Data Engineer")));
+
+        JobClosed closed = assertInstanceOf(JobClosed.class, detection.events().getFirst());
+        assertEquals(1, detection.events().size());
+        assertEquals("greenhouse:riskified:1", closed.jobId());
+        assertEquals("riskified", closed.companyId());
+        assertEquals("s70", closed.snapshotId());
+        assertEquals(2, closed.version());
+        assertEquals(CloseReason.VANISHED, closed.reason());
+        assertEquals(minute(0), closed.lastSeenAt());
+        assertEquals(minute(10), closed.firstMissingAt());
+        assertEquals(minute(70), closed.detectedAt());
+        assertEquals(KnownJob.Status.CLOSED, detection.state().jobs().get("greenhouse:riskified:1").status());
+        assertEquals(List.of(), Detector.check(detection.state(), fullAt("s80", 80, job("2", "Data Engineer"))).events());
+    }
+
+    @Test
+    void one_complete_check_without_the_job_never_closes_it_however_late() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
+
+        Detection detection = Detector.check(state, fullAt("s1", 300));
+
+        assertEquals(List.of(), detection.events());
+        assertEquals(minute(300), detection.state().jobs().get("greenhouse:riskified:1").firstMissingAt());
+    }
+
+    @Test
+    void a_job_listed_again_before_the_hour_starts_its_clock_over() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
+        state = Detector.check(state, fullAt("s10", 10)).state();
+        state = Detector.check(state, fullAt("s20", 20, job("1", "Backend Engineer"))).state();
+        state = Detector.check(state, fullAt("s30", 30)).state();
+
+        assertEquals(List.of(), Detector.check(state, fullAt("s70", 70)).events());
+        JobClosed closed = (JobClosed) Detector.check(state, fullAt("s90", 90)).events().getFirst();
+        assertEquals(minute(20), closed.lastSeenAt());
+        assertEquals(minute(30), closed.firstMissingAt());
+    }
+
+    @Test
+    void incomplete_checks_without_the_job_neither_close_it_nor_count() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
+        state = Detector.check(state, incompleteAt("s10", 10)).state();
+        state = Detector.check(state, incompleteAt("s80", 80)).state();
+
+        Detection complete = Detector.check(state, fullAt("s90", 90));
+
+        assertEquals(List.of(), complete.events());
+        assertEquals(minute(90), complete.state().jobs().get("greenhouse:riskified:1").firstMissingAt());
+    }
+
+    @Test
+    void an_incomplete_check_that_lists_the_job_sees_it() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
+        state = Detector.check(state, fullAt("s10", 10)).state();
+        state = Detector.check(state, incompleteAt("s20", 20, job("1", "Backend Engineer"))).state();
+
+        assertEquals(List.of(), Detector.check(state, fullAt("s70", 70)).events());
+        assertEquals(minute(20), state.jobs().get("greenhouse:riskified:1").lastSeenAt());
+    }
+
+    @Test
+    void after_an_outage_a_job_gone_closes_between_the_last_check_that_saw_it_and_the_first_after() {
+        // Failed checks reach the detector as nothing at all.
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
+        state = Detector.check(state, fullAt("s50", 50)).state();
+
+        JobClosed closed = (JobClosed) Detector.check(state, fullAt("s110", 110)).events().getFirst();
+
+        assertEquals(minute(0), closed.lastSeenAt());
+        assertEquals(minute(50), closed.firstMissingAt());
+    }
+
+    @Test
+    void unchanged_markers_repeat_the_last_complete_check_and_close_on_time() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"), job("2", "Data Engineer"))).state();
+        state = Detector.check(state, fullAt("s10", 10, job("2", "Data Engineer"))).state();
+        state = Detector.check(state, unchangedAt("s20", 20, "s10")).state();
+        assertEquals(minute(20), state.jobs().get("greenhouse:riskified:2").lastSeenAt());
+
+        Detection detection = Detector.check(state, unchangedAt("s70", 70, "s10"));
+
+        JobClosed closed = assertInstanceOf(JobClosed.class, detection.events().getFirst());
+        assertEquals("greenhouse:riskified:1", closed.jobId());
+        assertEquals("s70", closed.snapshotId());
+        assertEquals("riskified", closed.companyId());
+        assertEquals(minute(10), closed.firstMissingAt());
+    }
+
+    @Test
+    void an_unchanged_marker_for_another_snapshot_gives_nothing() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
+        state = Detector.check(state, fullAt("s10", 10)).state();
+
+        Detection detection = Detector.check(state, unchangedAt("s70", 70, "s0"));
+
+        assertEquals(List.of(), detection.events());
+        assertEquals(state, detection.state());
+    }
+
+    @Test
+    void a_closed_job_listed_again_is_reopened_with_all_its_facts() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
+        state = Detector.check(state, fullAt("s10", 10)).state();
+        state = Detector.check(state, fullAt("s70", 70)).state();
+
+        Detection detection = Detector.check(state, incompleteAt("s80", 80, job("1", "Senior Backend Engineer")));
+
+        JobReopened reopened = assertInstanceOf(JobReopened.class, detection.events().getFirst());
+        assertEquals(1, detection.events().size());
+        assertEquals(3, reopened.version());
+        assertEquals("s80", reopened.snapshotId());
+        assertEquals(minute(80), reopened.detectedAt());
+        assertEquals("2026-12-29", reopened.sourceDate());
+        assertEquals(job("1", "Senior Backend Engineer").facts(), reopened.facts());
+        assertEquals(KnownJob.seen(3, job("1", "Senior Backend Engineer").facts(), minute(80)),
+                detection.state().jobs().get("greenhouse:riskified:1"));
+        assertEquals(reopened.eventId(),
+                Detector.check(state, incompleteAt("s80", 80, job("1", "Senior Backend Engineer"))).events().getFirst().eventId());
+
+        BoardState afterReopen = Detector.check(detection.state(), fullAt("s90", 90)).state();
+        assertEquals(List.of(), Detector.check(afterReopen, fullAt("s140", 140)).events());
+        JobClosed closedAgain = (JobClosed) Detector.check(afterReopen, fullAt("s150", 150)).events().getFirst();
+        assertEquals(4, closedAgain.version());
+        assertEquals(minute(80), closedAgain.lastSeenAt());
+        assertEquals(minute(90), closedAgain.firstMissingAt());
+    }
+
+    @Test
+    void the_guard_keeps_holding_while_new_jobs_are_posted_and_closes_the_vanished_ones_after_an_hour() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, jobs(1, 50))).state();
+        state = Detector.check(state, fullAt("s10", 10, jobs(21, 50))).state();
+        for (int minute = 20; minute < 70; minute += 10) {
+            Detection detection = Detector.check(state, fullAt("s" + minute, minute, jobs(21, 50 + minute / 10 - 1)));
+            assertEquals(List.of(JobPosted.class), detection.events().stream().map(Object::getClass).toList());
+            state = detection.state();
+            assertEquals(minute(10), state.heldSince());
+        }
+
+        Detection detection = Detector.check(state, fullAt("s70", 70, jobs(21, 55)));
+
+        assertEquals(20, detection.events().size());
+        detection.events().forEach(event -> assertInstanceOf(JobClosed.class, event));
+    }
+
+    @Test
+    void replaying_a_close_gives_the_same_event_id() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, job("1", "Backend Engineer"))).state();
+        state = Detector.check(state, fullAt("s10", 10)).state();
+
+        assertEquals(Detector.check(state, fullAt("s70", 70)).events(), Detector.check(state, fullAt("s70", 70)).events());
+        assertNotEquals(Detector.check(state, fullAt("s70", 70)).events().getFirst().eventId(),
+                Detector.check(state, fullAt("s80", 80)).events().getFirst().eventId());
+    }
+
+    @Test
+    void the_guard_holds_while_the_missing_jobs_keep_changing_and_accepts_once_they_stay_the_same_for_an_hour() {
+        // 20 of 50 vanish at once: over 30%, so it looks like a broken feed.
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, jobs(1, 50))).state();
+        state = Detector.check(state, fullAt("s10", 10, jobs(21, 50))).state();
+        assertEquals(minute(10), state.heldSince());
+        // One more goes at minute 40, so the list is not stable yet.
+        state = Detector.check(state, fullAt("s40", 40, jobs(22, 50))).state();
+        assertEquals(minute(40), state.heldSince());
+
+        Detection stillHeld = Detector.check(state, fullAt("s70", 70, jobs(22, 50)));
+        assertEquals(List.of(), stillHeld.events());
+
+        Detection accepted = Detector.check(stillHeld.state(), fullAt("s100", 100, jobs(22, 50)));
+        assertEquals(21, accepted.events().size());
+        accepted.events().forEach(event -> assertInstanceOf(JobClosed.class, event));
+        assertEquals(minute(10), ((JobClosed) accepted.events().getFirst()).firstMissingAt());
+        assertEquals(null, accepted.state().heldSince());
+    }
+
+    @Test
+    void the_guard_accepts_an_empty_feed_that_stays_empty_for_an_hour() {
+        BoardState state = Detector.firstCheck(fullAt("s0", 0, jobs(1, 10))).state();
+        state = Detector.check(state, fullAt("s10", 10)).state();
+        state = Detector.check(state, unchangedAt("s20", 20, "s10")).state();
+        assertEquals(List.of(), Detector.check(state, unchangedAt("s60", 60, "s10")).events());
+
+        assertEquals(10, Detector.check(state, unchangedAt("s70", 70, "s10")).events().size());
+    }
+
+    @Test
+    void the_guard_leaves_alone_fewer_than_five_jobs_or_not_more_than_30_percent() {
+        BoardState small = Detector.firstCheck(fullAt("s0", 0, jobs(1, 10))).state();
+        small = Detector.check(small, fullAt("s10", 10, jobs(5, 10))).state(); // 4 of 10
+        assertEquals(null, small.heldSince());
+        assertEquals(4, Detector.check(small, fullAt("s70", 70, jobs(5, 10))).events().size());
+
+        BoardState share = Detector.firstCheck(fullAt("s0", 0, jobs(1, 20))).state();
+        share = Detector.check(share, fullAt("s10", 10, jobs(7, 20))).state(); // 6 of 20, exactly 30%
+        assertEquals(null, share.heldSince());
+
+        BoardState over = Detector.firstCheck(fullAt("s0", 0, jobs(1, 16))).state();
+        assertEquals(minute(10), Detector.check(over, fullAt("s10", 10, jobs(6, 16))).state().heldSince()); // 5 of 16
+    }
+
+    @Test
+    void a_job_known_without_a_last_sighting_is_never_closed_until_seen() {
+        // A state written before last sightings were kept.
+        var facts = job("1", "Backend Engineer").facts();
+        BoardState old = new BoardState(BOARD, true, List.of("greenhouse:riskified:1"),
+                Map.of("greenhouse:riskified:1", new KnownJob(1, facts, null, null, null)), "riskified", "s0", null);
+        BoardState state = Detector.check(old, fullAt("s10", 10)).state();
+
+        assertEquals(List.of(), Detector.check(state, fullAt("s70", 70)).events());
+        assertEquals(KnownJob.Status.OPEN, state.jobs().get("greenhouse:riskified:1").status());
     }
 
     @Test
@@ -264,6 +492,28 @@ class DetectorTest {
         var otherBoard = new BoardSnapshot.Full("s2", "greenhouse:other", "other", NINE_FORTY, true, List.of());
 
         assertThrows(IllegalArgumentException.class, () -> Detector.check(previous, otherBoard));
+    }
+
+    private static BoardSnapshot.Full fullAt(String snapshotId, int minute, BoardSnapshot.Job... jobs) {
+        return new BoardSnapshot.Full(snapshotId, BOARD, "riskified", minute(minute), true, List.of(jobs));
+    }
+
+    private static BoardSnapshot.Full incompleteAt(String snapshotId, int minute, BoardSnapshot.Job... jobs) {
+        return new BoardSnapshot.Full(snapshotId, BOARD, "riskified", minute(minute), false, List.of(jobs));
+    }
+
+    private static BoardSnapshot.Unchanged unchangedAt(String snapshotId, int minute, String sameAs) {
+        return new BoardSnapshot.Unchanged(snapshotId, BOARD, minute(minute), sameAs);
+    }
+
+    private static Instant minute(int minute) {
+        return NINE_FORTY.plus(Duration.ofMinutes(minute));
+    }
+
+    /** Jobs with site ids from {@code first} to {@code last}, both included. */
+    private static BoardSnapshot.Job[] jobs(int first, int last) {
+        return IntStream.rangeClosed(first, last).mapToObj(id -> job(String.valueOf(id), "Engineer " + id))
+                .toArray(BoardSnapshot.Job[]::new);
     }
 
     private static BoardSnapshot.Full full(String snapshotId, BoardSnapshot.Job... jobs) {

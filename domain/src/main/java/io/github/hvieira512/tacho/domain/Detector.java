@@ -3,15 +3,20 @@ package io.github.hvieira512.tacho.domain;
 import io.github.hvieira512.tacho.events.BoardSnapshot;
 import io.github.hvieira512.tacho.events.BoardState;
 import io.github.hvieira512.tacho.events.BoardState.KnownJob;
+import io.github.hvieira512.tacho.events.CloseReason;
 import io.github.hvieira512.tacho.events.FactSource;
 import io.github.hvieira512.tacho.events.JobChanged;
+import io.github.hvieira512.tacho.events.JobClosed;
 import io.github.hvieira512.tacho.events.JobDiscovered;
 import io.github.hvieira512.tacho.events.JobEvent;
 import io.github.hvieira512.tacho.events.JobFacts;
 import io.github.hvieira512.tacho.events.JobPosted;
+import io.github.hvieira512.tacho.events.JobReopened;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.HexFormat;
@@ -32,6 +37,12 @@ public final class Detector {
 
     // Can't be a real date, so a job without one never hashes like a job with one.
     private static final String NO_SOURCE_DATE = "\u0000null";
+
+    /** How long a job must be missing from complete checks before it closes, and how long the 30% guard holds. */
+    private static final Duration CLOSE_AFTER = Duration.ofHours(1);
+
+    /** The 30% guard ignores boards losing fewer jobs than this, where one job is already a big share. */
+    private static final int GUARD_MIN_JOBS = 5;
 
     private Detector() {}
 
@@ -60,8 +71,10 @@ public final class Detector {
 
     /**
      * Any later check: a job id never seen on the board before is posted, or discovered while the board has no
-     * complete baseline yet. A known job whose facts differ from the last ones is changed, complete snapshot or not.
-     * An unchanged marker gives nothing.
+     * complete baseline yet. A known job whose facts differ from the last ones is changed, and a closed one that is
+     * listed again is reopened, complete snapshot or not. Only complete checks close jobs: see {@link #closeMissing}.
+     * An unchanged marker repeats the last complete snapshot at a later time; one that points anywhere else gives
+     * nothing.
      *
      * @throws IllegalArgumentException if the snapshot is for another board, or is full but has no company
      */
@@ -70,7 +83,9 @@ public final class Detector {
             throw new IllegalArgumentException("state is for board " + previous.boardId() + ", snapshot for " + snapshot.boardId());
         }
         return switch (snapshot) {
-            case BoardSnapshot.Unchanged unchanged -> new Detection(List.of(), previous);
+            case BoardSnapshot.Unchanged unchanged -> unchanged.sameAs().equals(previous.lastCompleteSnapshotId())
+                    ? repeatLastComplete(previous, unchanged)
+                    : new Detection(List.of(), previous);
             case BoardSnapshot.Full full -> detect(previous, full);
         };
     }
@@ -83,6 +98,7 @@ public final class Detector {
         Map<String, KnownJob> known = new TreeMap<>(previous.jobs());
         Set<String> inThisSnapshot = new HashSet<>();
         List<JobEvent> events = new ArrayList<>();
+        Instant at = snapshot.takenAt();
         for (BoardSnapshot.Job job : snapshot.jobs()) {
             String jobId = snapshot.boardId() + ":" + job.facts().siteJobId();
             if (!inThisSnapshot.add(jobId)) {
@@ -91,22 +107,98 @@ public final class Detector {
             KnownJob last = known.get(jobId);
             if (seen.add(jobId)) {
                 events.add(event(!previous.baselined(), jobId, snapshot, job));
-                known.put(jobId, new KnownJob(FIRST_VERSION, job.facts()));
+                known.put(jobId, KnownJob.seen(FIRST_VERSION, job.facts(), at));
             } else if (last == null) {
                 // Known from a state written before facts were kept: nothing to compare with, so this is the baseline.
-                known.put(jobId, new KnownJob(FIRST_VERSION, job.facts()));
+                known.put(jobId, KnownJob.seen(FIRST_VERSION, job.facts(), at));
+            } else if (last.status() == KnownJob.Status.CLOSED) {
+                int version = last.version() + 1;
+                events.add(new JobReopened(firstEventId("job.reopened", jobId, snapshot.snapshotId(), job), jobId,
+                        snapshot.boardId(), snapshot.companyId(), snapshot.snapshotId(), version, at, job.sourceDate(), job.facts()));
+                known.put(jobId, KnownJob.seen(version, job.facts(), at));
             } else {
                 Map<String, JobChanged.Change> changes = changes(last.facts(), job.facts());
-                if (!changes.isEmpty()) {
+                if (changes.isEmpty()) {
+                    known.put(jobId, KnownJob.seen(last.version(), last.facts(), at));
+                } else {
                     int version = last.version() + 1;
                     events.add(new JobChanged(changedEventId(jobId, snapshot.snapshotId(), changes), jobId, snapshot.boardId(),
-                            snapshot.companyId(), snapshot.snapshotId(), version, snapshot.takenAt(), changes));
-                    known.put(jobId, new KnownJob(version, job.facts()));
+                            snapshot.companyId(), snapshot.snapshotId(), version, at, changes));
+                    known.put(jobId, KnownJob.seen(version, job.facts(), at));
                 }
             }
         }
-        return new Detection(events,
-                new BoardState(snapshot.boardId(), previous.baselined() || snapshot.complete(), List.copyOf(seen), known));
+        if (!snapshot.complete()) {
+            return new Detection(events, new BoardState(snapshot.boardId(), previous.baselined(), List.copyOf(seen), known,
+                    previous.companyId(), previous.lastCompleteSnapshotId(), previous.heldSince()));
+        }
+        Set<String> missing = new TreeSet<>();
+        previous.jobs().forEach((jobId, job) -> {
+            if (closable(job) && !inThisSnapshot.contains(jobId)) missing.add(jobId);
+        });
+        Instant heldSince = closeMissing(previous, snapshot.snapshotId(), snapshot.companyId(), at, missing, known, events);
+        return new Detection(events, new BoardState(snapshot.boardId(), true, List.copyOf(seen), known,
+                snapshot.companyId(), snapshot.snapshotId(), heldSince));
+    }
+
+    /**
+     * An unchanged marker: the board still lists exactly what the last complete snapshot did. So the jobs that were
+     * missing from it are missing again, and every other open job is seen again.
+     */
+    private static Detection repeatLastComplete(BoardState previous, BoardSnapshot.Unchanged marker) {
+        Map<String, KnownJob> known = new TreeMap<>(previous.jobs());
+        Set<String> missing = new TreeSet<>();
+        previous.jobs().forEach((jobId, job) -> {
+            if (!closable(job)) return;
+            if (job.firstMissingAt() != null) {
+                missing.add(jobId);
+            } else {
+                known.put(jobId, KnownJob.seen(job.version(), job.facts(), marker.takenAt()));
+            }
+        });
+        List<JobEvent> events = new ArrayList<>();
+        Instant heldSince = closeMissing(previous, marker.snapshotId(), previous.companyId(), marker.takenAt(), missing, known, events);
+        return new Detection(events, new BoardState(previous.boardId(), previous.baselined(), previous.jobIds(), known,
+                previous.companyId(), previous.lastCompleteSnapshotId(), heldSince));
+    }
+
+    /** Open, and seen since Tacho started keeping when, so a close can say when it was last there. */
+    private static boolean closable(KnownJob job) {
+        return job.status() == KnownJob.Status.OPEN && job.lastSeenAt() != null;
+    }
+
+    /**
+     * A complete check without these open jobs. Each one closes once it has been missing for an hour, which takes at
+     * least two complete checks; until then it only remembers when it first went missing. The 30% guard: when at
+     * least {@value #GUARD_MIN_JOBS} jobs and more than 30% of the open ones are missing at once, it looks like a
+     * broken feed, and nothing closes until the same jobs have stayed missing for an hour.
+     *
+     * @return when the guard started holding, or null when it isn't
+     */
+    private static Instant closeMissing(BoardState previous, String snapshotId, String companyId, Instant at,
+            Set<String> missing, Map<String, KnownJob> known, List<JobEvent> events) {
+        Set<String> missingBefore = new TreeSet<>();
+        previous.jobs().forEach((jobId, job) -> {
+            if (closable(job) && job.firstMissingAt() != null) missingBefore.add(jobId);
+        });
+        long open = previous.jobs().values().stream().filter(Detector::closable).count();
+        boolean looksBroken = missing.size() >= GUARD_MIN_JOBS && missing.size() * 10L > open * 3;
+        Instant heldSince = !looksBroken ? null
+                : previous.heldSince() != null && missing.equals(missingBefore) ? previous.heldSince() : at;
+        boolean holding = heldSince != null && at.isBefore(heldSince.plus(CLOSE_AFTER));
+        for (String jobId : missing) {
+            KnownJob job = known.get(jobId);
+            Instant firstMissingAt = job.firstMissingAt() == null ? at : job.firstMissingAt();
+            if (!holding && !at.isBefore(firstMissingAt.plus(CLOSE_AFTER))) {
+                int version = job.version() + 1;
+                events.add(new JobClosed(closedEventId(jobId, snapshotId, job.lastSeenAt(), firstMissingAt), jobId,
+                        previous.boardId(), companyId, snapshotId, version, at, CloseReason.VANISHED, job.lastSeenAt(), firstMissingAt));
+                known.put(jobId, new KnownJob(version, job.facts(), KnownJob.Status.CLOSED, job.lastSeenAt(), firstMissingAt));
+            } else {
+                known.put(jobId, new KnownJob(job.version(), job.facts(), KnownJob.Status.OPEN, job.lastSeenAt(), firstMissingAt));
+            }
+        }
+        return holding ? heldSince : null;
     }
 
     /**
@@ -151,6 +243,12 @@ public final class Detector {
                 String.valueOf(facts.locations().size())));
         parts.addAll(facts.locations());
         return hash(parts);
+    }
+
+    /** Like {@link #firstEventId}: job, type, snapshot, reason and the two times. The version is left out. */
+    private static String closedEventId(String jobId, String snapshotId, Instant lastSeenAt, Instant firstMissingAt) {
+        return hash(List.of(jobId, "job.closed", snapshotId, CloseReason.VANISHED.wireName(),
+                lastSeenAt.toString(), firstMissingAt.toString()));
     }
 
     /** Like {@link #firstEventId}: job, type, snapshot and each change, in fact-name order. The version is left out. */

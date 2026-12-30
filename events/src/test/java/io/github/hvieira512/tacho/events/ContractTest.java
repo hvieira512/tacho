@@ -124,6 +124,21 @@ class ContractTest {
     }
 
     @Test
+    void a_state_written_before_closes_were_kept_reads_its_jobs_as_open_and_never_seen() {
+        ObjectNode json = (ObjectNode) MAPPER.readTree(SAMPLES.resolve("board.state.v1.json").toFile());
+        json.remove(List.of("companyId", "lastCompleteSnapshotId"));
+        json.get("jobs").forEach(job -> ((ObjectNode) job).remove(List.of("status", "lastSeenAt", "firstMissingAt")));
+
+        assertEquals(List.of(), validate("board.state.v1", json));
+        BoardState state = MAPPER.treeToValue(json, BoardState.class);
+        state.jobs().values().forEach(job -> {
+            assertEquals(BoardState.KnownJob.Status.OPEN, job.status());
+            assertEquals(null, job.lastSeenAt());
+        });
+        assertEquals(null, state.lastCompleteSnapshotId());
+    }
+
+    @Test
     void unknown_work_mode_reads_as_unknown() {
         ObjectNode json = (ObjectNode) MAPPER.readTree(SAMPLES.resolve("job.posted.v1.json").toFile());
         ((ObjectNode) json.get("facts")).put("workMode", "four-day-week");

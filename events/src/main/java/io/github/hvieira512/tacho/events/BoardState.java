@@ -2,6 +2,8 @@ package io.github.hvieira512.tacho.events;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonProperty;
+import java.time.Instant;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.List;
@@ -18,13 +20,21 @@ import java.util.TreeMap;
  * @param jobs job id to what the detector last said about it, sorted; empty when missing on the wire, since states
  *     written before facts were kept have none. Every key is in {@code jobIds}; a job id without an entry has no
  *     known facts yet
+ * @param companyId the board's company, from the last complete snapshot; null until one has been seen
+ * @param lastCompleteSnapshotId the last complete full snapshot, the only one an unchanged marker may repeat; null
+ *     until one has been seen
+ * @param heldSince the 30% guard is holding closes back, with the same jobs missing since this time; null when not
  */
 @JsonIgnoreProperties(ignoreUnknown = true)
+@JsonInclude(JsonInclude.Include.NON_NULL)
 public record BoardState(
         String boardId,
         boolean baselined,
         List<String> jobIds,
-        @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, KnownJob> jobs) {
+        @JsonInclude(JsonInclude.Include.NON_EMPTY) Map<String, KnownJob> jobs,
+        String companyId,
+        String lastCompleteSnapshotId,
+        Instant heldSince) {
 
     public BoardState {
         Objects.requireNonNull(boardId, "boardId");
@@ -33,6 +43,14 @@ public record BoardState(
         if (!new HashSet<>(jobIds).containsAll(jobs.keySet())) {
             throw new IllegalArgumentException("jobs has ids that are not in jobIds");
         }
+        if (lastCompleteSnapshotId != null && companyId == null) {
+            throw new IllegalArgumentException("a complete snapshot was seen, so the company is known");
+        }
+    }
+
+    /** A board seen before any of this was kept: facts, closes or the last complete snapshot. */
+    public BoardState(String boardId, boolean baselined, List<String> jobIds, Map<String, KnownJob> jobs) {
+        this(boardId, baselined, jobIds, jobs, null, null, null);
     }
 
     /**
@@ -40,13 +58,36 @@ public record BoardState(
      *
      * @param version the version of the job's latest event
      * @param facts the facts as of that event
+     * @param status open when missing on the wire, since states written before closes were kept had only open jobs
+     * @param lastSeenAt the fetch time of the last snapshot that listed the job; null in states written before it
+     *     was kept, until the job is seen again
+     * @param firstMissingAt the fetch time of the first complete check without the job since it was last seen; null
+     *     while it is listed
      */
     @JsonIgnoreProperties(ignoreUnknown = true)
-    public record KnownJob(int version, JobFacts facts) {
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    public record KnownJob(int version, JobFacts facts, Status status, Instant lastSeenAt, Instant firstMissingAt) {
 
         public KnownJob {
             if (version < 1) throw new IllegalArgumentException("version must be at least 1, was " + version);
             Objects.requireNonNull(facts, "facts");
+            status = status == null ? Status.OPEN : status;
+            if (firstMissingAt != null && lastSeenAt == null) {
+                throw new IllegalArgumentException("a job can only go missing after it was seen");
+            }
+            if (status == Status.CLOSED && firstMissingAt == null) {
+                throw new IllegalArgumentException("a closed job went missing first");
+            }
+        }
+
+        /** An open job listed by the snapshot fetched at {@code seenAt}. */
+        public static KnownJob seen(int version, JobFacts facts, Instant seenAt) {
+            return new KnownJob(version, facts, Status.OPEN, Objects.requireNonNull(seenAt, "seenAt"), null);
+        }
+
+        public enum Status {
+            @JsonProperty("open") OPEN,
+            @JsonProperty("closed") CLOSED
         }
     }
 }

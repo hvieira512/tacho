@@ -1,11 +1,13 @@
 import { cleanup, render, screen } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
+import jobDetails from '../fixtures/job-details.json'
 import jobs from '../fixtures/jobs.json'
 import App from './App'
 
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  window.location.hash = ''
 })
 
 function serve(response: Response) {
@@ -16,11 +18,14 @@ test('lists the jobs from the API', async () => {
   serve(Response.json(jobs))
   render(<App />)
 
-  const link = await screen.findByRole('link', {
+  const title = await screen.findByRole('link', {
     name: 'Backend Engineer (fake job)',
   })
-  expect(link.getAttribute('href')).toBe('https://example.com/jobs/1')
-  expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+  // The id's ':' is encoded, so the address holds one opaque segment.
+  expect(title.getAttribute('href')).toBe('#/jobs/example%3Aexample-co%3A1')
+  const original = screen.getAllByRole('link', { name: 'original posting ↗' })[0]
+  expect(original.getAttribute('href')).toBe('https://example.com/jobs/1')
+  expect(original.getAttribute('rel')).toBe('noopener noreferrer')
   expect(screen.getAllByRole('listitem')).toHaveLength(3)
   expect(screen.getByText('Example Co · Lisboa, Porto · hybrid')).toBeTruthy()
   expect(screen.getByText('Example Co · work mode unknown')).toBeTruthy()
@@ -49,4 +54,41 @@ test('shows an error when the API answers with something that is not a list', as
   render(<App />)
 
   expect(await screen.findByRole('alert')).toBeTruthy()
+})
+
+test('shows a job and its timeline when the address names it', async () => {
+  const fetch = vi.fn().mockResolvedValue(Response.json(jobDetails['example:example-co:4']))
+  vi.stubGlobal('fetch', fetch)
+  window.location.hash = '#/jobs/example%3Aexample-co%3A4'
+  render(<App />)
+
+  expect(await screen.findByRole('heading', { name: 'Senior Data Engineer (fake job)' })).toBeTruthy()
+  expect(fetch.mock.calls[0][0]).toBe('/api/jobs/example%3Aexample-co%3A4')
+  expect(screen.getByText(/Closed/).textContent).toContain('15/12/2026')
+  expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+    '01/10/2026, 09:10 posted',
+    // 23:30 UTC on 3 November is 23:30 in Lisbon (winter time, UTC+0).
+    '03/11/2026, 23:30 title changed',
+    '15/12/2026, 14:20 closed: vanished',
+  ])
+})
+
+test('says so when the job is unknown', async () => {
+  serve(new Response(null, { status: 404 }))
+  window.location.hash = '#/jobs/example%3Aexample-co%3A99'
+  render(<App />)
+
+  expect(await screen.findByRole('heading', { name: 'Job not found' })).toBeTruthy()
+})
+
+test('opens the job when the address changes, as a link click or the back button does', async () => {
+  serve(Response.json(jobs))
+  render(<App />)
+  await screen.findByRole('heading', { name: 'Open jobs' })
+
+  serve(Response.json(jobDetails['example:example-co:1']))
+  window.location.hash = '#/jobs/example%3Aexample-co%3A1'
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+
+  expect(await screen.findByRole('heading', { name: 'Backend Engineer (fake job)' })).toBeTruthy()
 })

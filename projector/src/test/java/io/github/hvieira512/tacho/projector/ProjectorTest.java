@@ -51,7 +51,7 @@ import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.json.JsonMapper;
 
 /** The projector against a real Kafka and a real PostgreSQL, migrated with the real migrations. */
-@SpringBootTest
+@SpringBootTest(properties = ProjectorApplication.SCHEMA + "=read")
 class ProjectorTest {
 
     private static final String PROJECTOR_PASSWORD = "projector-test";

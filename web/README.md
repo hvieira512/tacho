@@ -1,16 +1,16 @@
 # Tacho web
 
-One page that lists open jobs from `GET /api/jobs`, as described in [`../openapi.yaml`](../openapi.yaml).
+Two views, both described in [`../openapi.yaml`](../openapi.yaml): the list of open jobs from `GET /api/jobs`, and one job with its timeline from `GET /api/jobs/{jobId}`, opened at `#/jobs/<encoded id>`.
 
 Needs Node 22.22.2 or newer; developed on Node 26.
 
 ```sh
 npm ci
-npm run dev:fixture   # no API needed: /api/jobs answers from fixtures/jobs.json
+npm run dev:fixture   # no API needed: answers from fixtures/jobs.json and fixtures/job-details.json
 npm run dev           # against the API: /api is proxied to http://127.0.0.1:8080
 ```
 
-Open the address Vite prints (usually http://localhost:5173).
+Open the address Vite prints (usually http://localhost:5173). In fixture mode, a closed job with a full timeline is at `#/jobs/example%3Aexample-co%3A4`.
 
 Other scripts:
 

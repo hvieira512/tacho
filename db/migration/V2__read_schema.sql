@@ -28,6 +28,8 @@ create table read.consumer_offset (
     primary key (topic, partition)
 );
 
+-- The password comes from PROJECTOR_DB_PASSWORD and is pasted into the SQL as is, so it must not contain '.
+-- It is set once, when this migration runs: changing .env later does not change the role (use alter role).
 create role tacho_projector login password '${projector_password}';
 grant usage on schema read to tacho_projector;
 grant select, insert, update on read.job, read.consumer_offset to tacho_projector;

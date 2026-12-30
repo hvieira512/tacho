@@ -19,6 +19,7 @@ class Projector {
     private final String topic;
     private final Projection projection;
     private volatile KafkaConsumer<String, String> consumer;
+    private volatile boolean stopped;
 
     Projector(String bootstrapServers, String topic, Projection projection) {
         this.config = Map.of(
@@ -44,11 +45,14 @@ class Projector {
             List<TopicPartition> partitions = consumer.partitionsFor(topic).stream()
                     .map(info -> new TopicPartition(topic, info.partition()))
                     .toList();
+            if (partitions.isEmpty()) {
+                throw new IllegalStateException("Topic " + topic + " has no partitions: does it exist?");
+            }
             consumer.assign(partitions);
             for (TopicPartition partition : partitions) {
                 consumer.seek(partition, projection.nextOffset(partition));
             }
-            while (true) {
+            while (!stopped) {
                 for (var record : consumer.poll(Duration.ofSeconds(1))) {
                     projection.apply(record);
                 }
@@ -60,6 +64,7 @@ class Projector {
 
     /** Safe from any thread. */
     void stop() {
+        stopped = true;
         var current = consumer;
         if (current != null) current.wakeup();
     }

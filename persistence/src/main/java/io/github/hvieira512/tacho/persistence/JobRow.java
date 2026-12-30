@@ -13,6 +13,7 @@ import org.hibernate.type.SqlTypes;
 @Entity
 @Table(schema = "read", name = "job")
 // Native SQL because JPQL has no upsert. first_seen_at and origin keep the values from the first event.
+// The where clause is a last line of defence: an older version never overwrites a newer one.
 @NamedNativeQuery(name = "JobRow.upsert", query = """
         insert into read.job (job_id, board_id, company_id, title, url, locations, work_mode,
                               source_date, posted_at, first_seen_at, origin, version)
@@ -22,6 +23,7 @@ import org.hibernate.type.SqlTypes;
             board_id = excluded.board_id, company_id = excluded.company_id, title = excluded.title,
             url = excluded.url, locations = excluded.locations, work_mode = excluded.work_mode,
             source_date = excluded.source_date, posted_at = excluded.posted_at, version = excluded.version
+        where read.job.version < excluded.version
         """)
 @NamedNativeQuery(name = "JobRow.findVersion", query = "select version from read.job where job_id = :jobId")
 public class JobRow {

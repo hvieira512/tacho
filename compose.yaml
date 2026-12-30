@@ -24,7 +24,7 @@ services:
       FLYWAY_USER: ${POSTGRES_USER}
       FLYWAY_PASSWORD: ${POSTGRES_PASSWORD}
       FLYWAY_LOCATIONS: filesystem:/db/migration
-      FLYWAY_PLACEHOLDERS_PROJECTOR_PASSWORD: ${PROJECTOR_DB_PASSWORD}
+      FLYWAY_PLACEHOLDERS_PROJECTOR_PASSWORD: ${PROJECTOR_DB_PASSWORD:?set PROJECTOR_DB_PASSWORD in .env}
     volumes:
       - ./db/migration:/db/migration:ro
     depends_on:

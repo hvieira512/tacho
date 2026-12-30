@@ -17,11 +17,24 @@ public class ProjectorApplication {
     static final String TOPIC = "job.events";
 
     public static void main(String[] args) {
-        try (var context = SpringApplication.run(ProjectorApplication.class, args)) {
+        var application = new SpringApplication(ProjectorApplication.class);
+        // Our own hook below ends the poll loop first; only then does main close the context and the database pool.
+        application.setRegisterShutdownHook(false);
+        try (var context = application.run(args)) {
             String bootstrapServers = context.getEnvironment().getRequiredProperty("kafka.bootstrap-servers");
-            // Runs until the process is killed or an event can't be applied. A kill mid-event is safe: the row and
-            // the offset are one transaction, so the next start picks up exactly where the last commit left off.
-            new Projector(bootstrapServers, TOPIC, context.getBean(Projection.class)).run();
+            var projector = new Projector(bootstrapServers, TOPIC, context.getBean(Projection.class));
+            Thread main = Thread.currentThread();
+            Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+                projector.stop();
+                try {
+                    main.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }));
+            // Runs until stopped or an event can't be applied. Even a hard kill mid-event is safe: the row and the
+            // offset are one transaction, so the next start picks up exactly where the last commit left off.
+            projector.run();
         }
     }
 }

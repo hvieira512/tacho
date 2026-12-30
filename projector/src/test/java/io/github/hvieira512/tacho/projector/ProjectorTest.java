@@ -31,6 +31,8 @@ import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -184,6 +186,19 @@ class ProjectorTest {
                 failure.getCause().getMessage());
         assertFalse(jobs.existsById(jobId("job")));
         assertEquals(0, savedOffsets(), "the position must not move past the event it couldn't apply");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"not json", "{\"type\":\"job.posted\",\"jobId\":\"missing the rest\"}"})
+    void anUnreadableMessageStopsTheProjector(String message) throws Exception {
+        try (var producer = producer()) {
+            producer.send(new ProducerRecord<>(topic, jobId("job"), message)).get();
+        }
+
+        Future<?> run = executor.submit(projector::run);
+
+        assertThrows(ExecutionException.class, () -> run.get(60, TimeUnit.SECONDS));
+        assertEquals(0, savedOffsets(), "the position must not move past a message it couldn't read");
     }
 
     private String jobId(String name) {

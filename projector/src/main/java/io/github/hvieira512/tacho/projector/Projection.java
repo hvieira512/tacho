@@ -39,7 +39,8 @@ public class Projection {
 
     /**
      * Applies one event and moves the saved position past it, in one transaction: either both happen or
-     * neither does, so a crash at any point can't apply an event twice or lose one.
+     * neither does, so a crash at any point can't apply an event twice or lose one. A message that isn't JSON or
+     * lacks a required field throws: only our detector writes job.events, so that is our bug, not one to skip.
      */
     @Transactional
     public void apply(ConsumerRecord<String, String> record) {

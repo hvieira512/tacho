@@ -8,6 +8,7 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:fixture": "VITE_USE_FIXTURE=1 vite",
     "build": "tsc -b && vite build",
     "test": "vitest run",
     "lint": "oxlint",

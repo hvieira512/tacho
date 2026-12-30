@@ -1,0 +1,29 @@
+[
+  {
+    "jobId": "example:example-co:1",
+    "title": "Backend Engineer (fake job)",
+    "companyName": "Example Co",
+    "url": "https://example.com/jobs/1",
+    "locations": ["Lisboa", "Porto"],
+    "workMode": "hybrid",
+    "postedAt": "2026-12-28T09:30:00Z"
+  },
+  {
+    "jobId": "example:example-co:2",
+    "title": "Frontend Engineer (fake job)",
+    "companyName": "Example Co",
+    "url": "https://example.com/jobs/2",
+    "locations": ["Remote, Portugal"],
+    "workMode": "remote",
+    "postedAt": "2026-07-20T23:30:00Z"
+  },
+  {
+    "jobId": "example:example-co:3",
+    "title": "Platform Engineer (fake job)",
+    "companyName": "Example Co",
+    "url": "https://example.com/jobs/3",
+    "locations": [],
+    "workMode": "unknown",
+    "postedAt": "2026-11-02T08:00:00Z"
+  }
+]

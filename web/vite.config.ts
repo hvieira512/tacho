@@ -1,7 +1,27 @@
+import { readFileSync } from 'node:fs'
 import react from '@vitejs/plugin-react'
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
+
+// Until the API exists, `npm run dev:fixture` answers /api/jobs from a file.
+// A few lines of dev-server middleware are enough for one GET; a mock library
+// (MSW) or a fake server would be more to learn and maintain for the same result.
+// `apply: 'serve'` keeps it out of the production build.
+const fixtureApi: Plugin = {
+  name: 'fixture-api',
+  apply: 'serve',
+  configureServer(server) {
+    server.middlewares.use('/api/jobs', (_req, res) => {
+      res.setHeader('Content-Type', 'application/json')
+      res.end(readFileSync(new URL('./fixtures/jobs.json', import.meta.url)))
+    })
+  },
+}
+
+const useFixture = Boolean(process.env.VITE_USE_FIXTURE)
 
 export default defineConfig({
-  plugins: [react()],
-  server: { proxy: { '/api': 'http://localhost:8080' } },
+  plugins: useFixture ? [react(), fixtureApi] : [react()],
+  server: useFixture
+    ? {}
+    : { proxy: { '/api': 'http://localhost:8080' } },
 })

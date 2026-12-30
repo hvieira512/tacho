@@ -3,13 +3,19 @@ package io.github.hvieira512.tacho.projector;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import io.github.hvieira512.tacho.events.CloseReason;
+import io.github.hvieira512.tacho.events.FactSource;
+import io.github.hvieira512.tacho.events.JobChanged;
+import io.github.hvieira512.tacho.events.JobClosed;
 import io.github.hvieira512.tacho.events.JobDiscovered;
 import io.github.hvieira512.tacho.events.JobEvent;
 import io.github.hvieira512.tacho.events.JobFacts;
 import io.github.hvieira512.tacho.events.JobPosted;
+import io.github.hvieira512.tacho.events.JobReopened;
 import io.github.hvieira512.tacho.events.WorkMode;
 import io.github.hvieira512.tacho.persistence.JobRow;
 import io.github.hvieira512.tacho.persistence.JobRowRepository;
@@ -53,6 +59,7 @@ class ProjectorTest {
     private static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:4.4.0");
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Instant DETECTED = Instant.parse("2026-12-30T09:40:00Z");
+    private static final Instant LATER = Instant.parse("2026-12-30T11:40:00Z");
 
     // Started once for the whole class; Testcontainers removes them when the JVM ends.
     static {
@@ -157,6 +164,89 @@ class ProjectorTest {
     }
 
     @Test
+    void aJobChangesClosesAndReopensAndItsTimelineRecordsEachStep() throws Exception {
+        send(posted("job", 1, "Backend Engineer", null),
+                changed("job", 2, Map.of(
+                        "title", change("Backend Engineer", "Senior Backend Engineer"),
+                        "locations", change(List.of("Lisbon, Portugal", "Porto, Portugal"), List.of("Remote")))),
+                changed("job", 3, Map.of("descriptionFingerprint", change("sha256:9b2e7d41c0a3f685", "sha256:00"))),
+                closed("job", 4));
+        runUntilPast(4);
+
+        JobRow changedThenClosed = jobs.findById(jobId("job")).orElseThrow();
+        assertEquals("Senior Backend Engineer", changedThenClosed.getTitle());
+        assertEquals(List.of("Remote"), changedThenClosed.getLocations());
+        assertEquals("hybrid", changedThenClosed.getWorkMode(), "a fact that didn't change keeps its value");
+        assertEquals("closed", changedThenClosed.getStatus());
+        assertEquals(LATER, changedThenClosed.getClosedAt());
+        assertEquals(4, changedThenClosed.getVersion());
+
+        JobPosted again = posted("job", 5, "Staff Engineer", null);
+        send(new JobReopened("sha256:reopened", again.jobId(), again.boardId(), again.companyId(), "snapshot-5", 5,
+                LATER.plusSeconds(3600), null, again.facts()));
+        projector = new Projector(KAFKA.getBootstrapServers(), topic, projection);
+        runUntilPast(5);
+
+        JobRow reopened = jobs.findById(jobId("job")).orElseThrow();
+        assertEquals("open", reopened.getStatus());
+        assertNull(reopened.getClosedAt());
+        assertEquals("Staff Engineer", reopened.getTitle());
+        assertEquals(DETECTED, reopened.getPostedAt(), "without a site date, the first sighting stays the posted date");
+        assertEquals(DETECTED, reopened.getFirstSeenAt());
+        assertEquals("posted", reopened.getOrigin());
+        assertEquals(5, reopened.getVersion());
+
+        assertEquals(List.of(
+                        "1 job.posted posted",
+                        "2 job.changed locations and title changed",
+                        "3 job.changed description updated",
+                        "4 job.closed closed: vanished",
+                        "5 job.reopened reopened"),
+                timeline("job"));
+    }
+
+    @Test
+    void aWorkModeChangeUpdatesTheJobAndAFactReadJobDoesNotKeepOnlyReachesTheTimeline() throws Exception {
+        send(posted("job", 1, "Backend Engineer", null),
+                changed("job", 2, Map.of("workMode", change("hybrid", "remote"), "siteJobId", change("1", "2"))));
+
+        runUntilPast(2);
+
+        JobRow row = jobs.findById(jobId("job")).orElseThrow();
+        assertEquals("remote", row.getWorkMode());
+        assertEquals("Backend Engineer", row.getTitle());
+        assertEquals(2, row.getVersion());
+        assertEquals(List.of("1 job.posted posted", "2 job.changed site id and work mode changed"), timeline("job"));
+    }
+
+    @Test
+    void aReopenWithoutASiteDateKeepsTheDatesTheJobHad() throws Exception {
+        JobPosted post = posted("job", 1, "Backend Engineer", "2026-12-29");
+        send(post, closed("job", 2),
+                new JobReopened("sha256:reopened", post.jobId(), post.boardId(), post.companyId(), "snapshot-3", 3,
+                        LATER.plusSeconds(3600), null, post.facts()));
+
+        runUntilPast(3);
+
+        JobRow row = jobs.findById(jobId("job")).orElseThrow();
+        assertEquals("open", row.getStatus());
+        assertEquals("2026-12-29", row.getSourceDate());
+        assertEquals(Instant.parse("2026-12-29T00:00:00Z"), row.getPostedAt());
+    }
+
+    @Test
+    void aChangeToAClosedJobStopsTheProjectorInsteadOfReopeningIt() throws Exception {
+        send(posted("job", 1, "Backend Engineer", null), closed("job", 2),
+                changed("job", 3, Map.of("title", change("Backend Engineer", "SRE"))));
+
+        Future<?> run = executor.submit(projector::run);
+
+        var failure = assertThrows(ExecutionException.class, () -> run.get(60, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals("closed", jobs.findById(jobId("job")).orElseThrow().getStatus());
+    }
+
+    @Test
     void anEventAlreadyAppliedChangesNothing() throws Exception {
         send(posted("job", 1, "Backend Engineer", null), posted("job", 1, "A different title", null));
 
@@ -165,6 +255,7 @@ class ProjectorTest {
         JobRow row = jobs.findById(jobId("job")).orElseThrow();
         assertEquals("Backend Engineer", row.getTitle());
         assertEquals(1, row.getVersion());
+        assertEquals(List.of("1 job.posted posted"), timeline("job"));
     }
 
     @Test
@@ -226,6 +317,27 @@ class ProjectorTest {
                 List.of("Lisbon, Portugal", "Porto, Portugal"), WorkMode.HYBRID, "sha256:9b2e7d41c0a3f685");
         return new JobPosted("sha256:" + name + version, jobId(name), "greenhouse:riskified", "riskified",
                 "snapshot-1", version, DETECTED, sourceDate, facts);
+    }
+
+    private JobChanged changed(String name, int version, Map<String, JobChanged.Change> changes) {
+        return new JobChanged("sha256:" + name + version, jobId(name), "greenhouse:riskified", "riskified",
+                "snapshot-" + version, version, DETECTED, changes);
+    }
+
+    private JobClosed closed(String name, int version) {
+        return new JobClosed("sha256:closed" + name + version, jobId(name), "greenhouse:riskified", "riskified",
+                "snapshot-" + version, version, LATER, CloseReason.VANISHED, DETECTED, LATER);
+    }
+
+    private static JobChanged.Change change(Object before, Object after) {
+        return new JobChanged.Change(before, after, FactSource.FEED);
+    }
+
+    /** The job's timeline rows, oldest first, as "version type summary". */
+    private List<String> timeline(String name) {
+        return jdbc.queryForList(
+                "select version || ' ' || type || ' ' || summary from read.job_event where job_id = ? order by version",
+                String.class, jobId(name));
     }
 
     private KafkaProducer<String, String> producer() {

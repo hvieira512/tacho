@@ -60,7 +60,7 @@ class PollerTest {
         Flyway.configure()
                 .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
                 .locations("filesystem:../db/migration")
-                .placeholders(Map.of("poller_password", POLLER_PASSWORD, "projector_password", "projector-test"))
+                .placeholders(Map.of("poller_password", POLLER_PASSWORD, "projector_password", "projector-test", "api_password", "api-test"))
                 .load()
                 .migrate();
         try (Admin admin = Admin.create(Map.of("bootstrap.servers", KAFKA.getBootstrapServers()))) {

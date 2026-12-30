@@ -17,6 +17,7 @@
         <module>persistence</module>
         <module>projector</module>
         <module>poller</module>
+        <module>api</module>
     </modules>
 
     <properties>

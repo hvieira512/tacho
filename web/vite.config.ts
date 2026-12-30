@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react'
 import type { Plugin } from 'vite'
 import { defineConfig } from 'vitest/config'
 
-// Until the API exists, `npm run dev:fixture` answers /api/jobs from a file.
+// `npm run dev` proxies /api to the API on :8080; `npm run dev:fixture` answers /api/jobs from a file instead.
 // A few lines of dev-server middleware are enough for one GET; a mock library
 // (MSW) or a fake server would be more to learn and maintain for the same result.
 // `apply: 'serve'` keeps it out of the production build.

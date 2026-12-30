@@ -14,6 +14,12 @@ public interface FeedReader {
     /** @param board the board's name on its hiring system, e.g. a Greenhouse slug */
     Outcome read(String board);
 
+    /**
+     * Forgets anything kept from earlier reads of this board, so the next read returns the whole list instead of
+     * {@link Outcome.Unchanged}. For when the caller lost what it read last time.
+     */
+    default void forget(String board) {}
+
     sealed interface Outcome {
 
         /** The whole job list, as the board shows it now. */

@@ -54,7 +54,7 @@ Use these as judgement, not ritual. When two pull in different directions, the o
 
 ## Data rules
 
-- Read only public job feeds and sitemaps, at most once per board every 10 minutes, and respect robots.txt.
+- Read only public job feeds and sitemaps, at most once per board every 10 minutes, and respect robots.txt. One exception: when a board answers 304 but a full snapshot is due, the poller reads it once more straight away without the ETag, at most about once a day per board (see `docs/decisions.md`).
 - Identify honestly as Tacho. Never imitate a browser or work around a block.
 - Store facts and link to the original posting. Never republish job descriptions.
 - Never read LinkedIn, Indeed or Glassdoor.

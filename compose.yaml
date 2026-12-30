@@ -25,11 +25,65 @@ services:
       FLYWAY_PASSWORD: ${POSTGRES_PASSWORD}
       FLYWAY_LOCATIONS: filesystem:/db/migration
       FLYWAY_PLACEHOLDERS_PROJECTOR_PASSWORD: ${PROJECTOR_DB_PASSWORD:?set PROJECTOR_DB_PASSWORD in .env}
+      FLYWAY_PLACEHOLDERS_POLLER_PASSWORD: ${POLLER_DB_PASSWORD:?set POLLER_DB_PASSWORD in .env}
     volumes:
       - ./db/migration:/db/migration:ro
     depends_on:
       postgres:
         condition: service_healthy
 
+  kafka:
+    image: apache/kafka:4.4.0
+    environment:
+      # One node that is both broker and controller: KRaft mode, no ZooKeeper.
+      CLUSTER_ID: tacho-local-kafka-0001
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # Containers reach the broker as kafka:19092, programs on the laptop as localhost:9092.
+      KAFKA_LISTENERS: INTERNAL://:19092,HOST://:9092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:19092,HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,HOST:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # Topics come only from the topics job below, never from a typo in a program.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports:
+      - "127.0.0.1:9092:9092"
+    volumes:
+      - kafkadata:/var/lib/kafka/data
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+
+  # Creates the topics once, the way migrate creates tables. --if-not-exists makes it safe to run again,
+  # but it never changes an existing topic's settings: that takes kafka-configs.sh by hand.
+  topics:
+    image: apache/kafka:4.4.0
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        set -e
+        create() { /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:19092 --create --if-not-exists "$$@"; }
+        # Keyed by board id. 90 days; up to 8 MB for a big board.
+        create --topic board.snapshots --partitions 6 --replication-factor 1 \
+          --config retention.ms=7776000000 --config max.message.bytes=8388608 --config compression.type=zstd
+        # Keyed by job id. The story of every job, kept forever.
+        create --topic job.events --partitions 6 --replication-factor 1 \
+          --config retention.ms=-1 --config max.message.bytes=8388608 --config compression.type=zstd
+        # Snapshots the detector couldn't read, kept 30 days to look at. Streams won't create it itself.
+        create --topic dlq.board.snapshots --partitions 1 --replication-factor 1 \
+          --config retention.ms=2592000000 --config max.message.bytes=8388608 --config compression.type=zstd
+    depends_on:
+      kafka:
+        condition: service_healthy
+
 volumes:
   pgdata:
+  kafkadata:

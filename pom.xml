@@ -16,6 +16,7 @@
         <module>readers</module>
         <module>persistence</module>
         <module>projector</module>
+        <module>poller</module>
     </modules>
 
     <properties>
@@ -28,6 +29,11 @@
             <dependency>
                 <groupId>io.github.hvieira512.tacho</groupId>
                 <artifactId>events</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>io.github.hvieira512.tacho</groupId>
+                <artifactId>readers</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>

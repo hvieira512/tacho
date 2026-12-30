@@ -71,6 +71,11 @@ public final class GreenhouseReader implements FeedReader {
         return outcome;
     }
 
+    @Override
+    public void forget(String slug) {
+        etagBySlug.remove(slug);
+    }
+
     private static Outcome parse(String body) {
         JsonNode root;
         try {

@@ -119,6 +119,18 @@ class GreenhouseReaderTest {
     }
 
     @Test
+    void aForgottenBoardIsReadInFullAgain() {
+        feedResponses.add(json(recording()).newBuilder().addHeader("ETag", "W/\"v1\"").build());
+        feedResponses.add(json(recording()));
+
+        assertInstanceOf(Outcome.Complete.class, reader.read("complyadvantage"));
+        reader.forget("complyadvantage");
+        assertInstanceOf(Outcome.Complete.class, reader.read("complyadvantage"));
+
+        assertNull(feedRequests.get(1).getHeaders().get("If-None-Match"));
+    }
+
+    @Test
     void theETagOfAnIncompleteReadIsNotReused() {
         feedResponses.add(json("{\"jobs\": [], \"meta\": {\"total\": 2}}")
                 .newBuilder()

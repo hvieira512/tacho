@@ -1,0 +1,23 @@
+spring:
+  application:
+    name: poller
+  datasource:
+    url: jdbc:postgresql://localhost:5432/${POSTGRES_DB:tacho}
+    username: tacho_poller
+    password: ${POLLER_DB_PASSWORD}
+  kafka:
+    bootstrap-servers: localhost:9092
+    producer:
+      # Wait for every in-sync replica, and let the broker drop retried duplicates.
+      acks: all
+      compression-type: zstd
+      properties:
+        enable.idempotence: true
+        # A board with thousands of jobs; board.snapshots accepts messages up to 8 MB.
+        max.request.size: 8388608
+
+tacho:
+  poller:
+    # The data rules allow at most one read per board every 10 minutes.
+    interval: PT10M
+    max-jitter: PT1M

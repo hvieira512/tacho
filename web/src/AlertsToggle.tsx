@@ -16,6 +16,11 @@ function vapidPublicKey(): string | undefined {
   return import.meta.env.VAPID_PUBLIC_KEY || undefined
 }
 
+function base64url(key: ArrayBuffer | null) {
+  if (key === null) return ''
+  return btoa(String.fromCharCode(...new Uint8Array(key))).replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '')
+}
+
 async function save(subscription: PushSubscription) {
   const body: PushSubscriptionBody = subscription.toJSON() as PushSubscriptionBody
   const response = await fetch('/api/push-subscription', {
@@ -53,6 +58,12 @@ export default function AlertsToggle() {
         }
         const existing = await worker.pushManager.getSubscription()
         if (!existing) {
+          settle({ status: 'off' })
+          return
+        }
+        // Made with keys the server no longer has, so every push to it would be refused: start over.
+        if (base64url(existing.options.applicationServerKey) !== vapidPublicKey()) {
+          await existing.unsubscribe()
           settle({ status: 'off' })
           return
         }

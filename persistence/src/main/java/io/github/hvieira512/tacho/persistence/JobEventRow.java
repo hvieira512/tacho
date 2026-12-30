@@ -33,10 +33,4 @@ public class JobEventRow {
         this.detectedAt = detectedAt;
         this.summary = summary;
     }
-
-    public String getJobId() { return jobId; }
-    public int getVersion() { return version; }
-    public String getType() { return type; }
-    public Instant getDetectedAt() { return detectedAt; }
-    public String getSummary() { return summary; }
 }

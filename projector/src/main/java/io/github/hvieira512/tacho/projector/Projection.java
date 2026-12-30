@@ -10,10 +10,10 @@ import io.github.hvieira512.tacho.events.JobReopened;
 import io.github.hvieira512.tacho.events.WorkMode;
 import io.github.hvieira512.tacho.persistence.ConsumerOffset;
 import io.github.hvieira512.tacho.persistence.ConsumerOffsetRepository;
-import io.github.hvieira512.tacho.persistence.JobEventRepository;
 import io.github.hvieira512.tacho.persistence.JobEventRow;
 import io.github.hvieira512.tacho.persistence.JobRow;
 import io.github.hvieira512.tacho.persistence.JobRowRepository;
+import jakarta.persistence.EntityManager;
 import java.time.Instant;
 import java.util.List;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
@@ -36,12 +36,12 @@ public class Projection {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final JobRowRepository jobs;
-    private final JobEventRepository timeline;
+    private final EntityManager entityManager;
     private final ConsumerOffsetRepository offsets;
 
-    Projection(JobRowRepository jobs, JobEventRepository timeline, ConsumerOffsetRepository offsets) {
+    Projection(JobRowRepository jobs, EntityManager entityManager, ConsumerOffsetRepository offsets) {
         this.jobs = jobs;
-        this.timeline = timeline;
+        this.entityManager = entityManager;
         this.offsets = offsets;
     }
 
@@ -77,7 +77,8 @@ public class Projection {
             TimelineEntry entry = TimelineEntry.of(event);
             if (isNext(record, event.jobId(), entry.version())) {
                 project(event);
-                timeline.save(new JobEventRow(event.jobId(), entry.version(), type, entry.detectedAt(), entry.summary()));
+                // persist, not save: a plain insert, so a second row for the same version fails instead of updating.
+                entityManager.persist(new JobEventRow(event.jobId(), entry.version(), type, entry.detectedAt(), entry.summary()));
             }
         }
         offsets.save(new ConsumerOffset(record.topic(), record.partition(), record.offset() + 1));
@@ -105,6 +106,11 @@ public class Projection {
                     PostedAt.of(e.sourceDate(), e.detectedAt()), e.detectedAt(), "discovered", e.facts());
             case JobChanged e -> {
                 JobRow row = jobs.findById(e.jobId()).orElseThrow();
+                if ("closed".equals(row.getStatus())) {
+                    // Only open jobs change; the upsert below would quietly reopen this one.
+                    throw new IllegalStateException("job.changed for closed job %s at version %d"
+                            .formatted(e.jobId(), e.version()));
+                }
                 // Facts read.job doesn't keep (the description's fingerprint, the site's own id) only reach the timeline.
                 var changes = e.changes();
                 String title = changes.containsKey("title") ? (String) changes.get("title").after() : row.getTitle();
@@ -122,10 +128,12 @@ public class Projection {
             case JobClosed e -> jobs.close(e.jobId(), e.detectedAt(), e.version());
             case JobReopened e -> {
                 JobRow row = jobs.findById(e.jobId()).orElseThrow();
-                // Without a site date, the job keeps its first sighting as its posted date, not the reopening.
-                upsert(e.jobId(), e.boardId(), e.companyId(), e.version(), e.sourceDate(),
-                        PostedAt.of(e.sourceDate(), row.getFirstSeenAt()), row.getFirstSeenAt(), row.getOrigin(),
-                        e.facts());
+                // Without a site date, the job keeps the dates it had, so reopening never makes it look new.
+                boolean hasDate = e.sourceDate() != null;
+                upsert(e.jobId(), e.boardId(), e.companyId(), e.version(),
+                        hasDate ? e.sourceDate() : row.getSourceDate(),
+                        hasDate ? PostedAt.of(e.sourceDate(), row.getFirstSeenAt()) : row.getPostedAt(),
+                        row.getFirstSeenAt(), row.getOrigin(), e.facts());
             }
         }
     }

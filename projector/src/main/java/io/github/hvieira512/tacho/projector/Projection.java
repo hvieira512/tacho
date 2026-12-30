@@ -1,12 +1,21 @@
 package io.github.hvieira512.tacho.projector;
 
+import io.github.hvieira512.tacho.events.JobChanged;
+import io.github.hvieira512.tacho.events.JobClosed;
 import io.github.hvieira512.tacho.events.JobDiscovered;
+import io.github.hvieira512.tacho.events.JobEvent;
 import io.github.hvieira512.tacho.events.JobFacts;
 import io.github.hvieira512.tacho.events.JobPosted;
+import io.github.hvieira512.tacho.events.JobReopened;
+import io.github.hvieira512.tacho.events.WorkMode;
 import io.github.hvieira512.tacho.persistence.ConsumerOffset;
 import io.github.hvieira512.tacho.persistence.ConsumerOffsetRepository;
+import io.github.hvieira512.tacho.persistence.JobEventRepository;
+import io.github.hvieira512.tacho.persistence.JobEventRow;
+import io.github.hvieira512.tacho.persistence.JobRow;
 import io.github.hvieira512.tacho.persistence.JobRowRepository;
 import java.time.Instant;
+import java.util.List;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
 import org.slf4j.Logger;
@@ -16,7 +25,10 @@ import org.springframework.transaction.annotation.Transactional;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Turns events into rows of {@code read.job}, and remembers how far it got. */
+/**
+ * Turns events into two read models from the one stream: the current picture of each job in {@code read.job}, and
+ * its history in {@code read.job_event}. Remembers how far it got.
+ */
 @Service
 public class Projection {
 
@@ -24,10 +36,12 @@ public class Projection {
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final JobRowRepository jobs;
+    private final JobEventRepository timeline;
     private final ConsumerOffsetRepository offsets;
 
-    Projection(JobRowRepository jobs, ConsumerOffsetRepository offsets) {
+    Projection(JobRowRepository jobs, JobEventRepository timeline, ConsumerOffsetRepository offsets) {
         this.jobs = jobs;
+        this.timeline = timeline;
         this.offsets = offsets;
     }
 
@@ -39,45 +53,87 @@ public class Projection {
     }
 
     /**
-     * Applies one event and moves the saved position past it, in one transaction: either both happen or
-     * neither does, so a crash at any point can't apply an event twice or lose one. A message that isn't JSON or
-     * lacks a required field throws: only our detector writes job.events, so that is our bug, not one to skip.
+     * Applies one event, records it in the job's timeline and moves the saved position past it, in one
+     * transaction: either all happen or none does, so a crash at any point can't apply an event twice or lose one.
+     * A message that isn't JSON or lacks a required field throws: only our detector writes job.events, so that is
+     * our bug, not one to skip.
      */
     @Transactional
     public void apply(ConsumerRecord<String, String> record) {
-        JsonNode event = JSON.readTree(record.value());
-        String type = event.path("type").asString();
-        switch (type) {
-            case "job.posted" -> {
-                JobPosted posted = JSON.treeToValue(event, JobPosted.class);
-                project(record, "posted", posted.jobId(), posted.boardId(), posted.companyId(), posted.version(),
-                        posted.detectedAt(), posted.sourceDate(), posted.facts());
+        JsonNode json = JSON.readTree(record.value());
+        String type = json.path("type").asString();
+        JobEvent event = switch (type) {
+            case "job.posted" -> JSON.treeToValue(json, JobPosted.class);
+            case "job.discovered" -> JSON.treeToValue(json, JobDiscovered.class);
+            case "job.changed" -> JSON.treeToValue(json, JobChanged.class);
+            case "job.closed" -> JSON.treeToValue(json, JobClosed.class);
+            case "job.reopened" -> JSON.treeToValue(json, JobReopened.class);
+            default -> null;
+        };
+        if (event == null) {
+            // A newer detector may send types this projector doesn't know yet; skip them rather than stop.
+            log.warn("Skipping event of unknown type '{}' at {}", type, where(record));
+        } else {
+            TimelineEntry entry = TimelineEntry.of(event);
+            if (isNext(record, event.jobId(), entry.version())) {
+                project(event);
+                timeline.save(new JobEventRow(event.jobId(), entry.version(), type, entry.detectedAt(), entry.summary()));
             }
-            case "job.discovered" -> {
-                JobDiscovered found = JSON.treeToValue(event, JobDiscovered.class);
-                project(record, "discovered", found.jobId(), found.boardId(), found.companyId(), found.version(),
-                        found.detectedAt(), found.sourceDate(), found.facts());
-            }
-            // A newer detector may send types this projector doesn't show yet; they don't change read.job today.
-            default -> log.warn("Skipping event of unknown type '{}' at {}", type, where(record));
         }
         offsets.save(new ConsumerOffset(record.topic(), record.partition(), record.offset() + 1));
     }
 
-    private void project(ConsumerRecord<String, String> record, String origin, String jobId, String boardId,
-            String companyId, int version, Instant detectedAt, String sourceDate, JobFacts facts) {
+    /** False for an event already applied; throws on a gap rather than skip the events in between. */
+    private boolean isNext(ConsumerRecord<?, ?> record, String jobId, int version) {
         int applied = jobs.findVersion(jobId).orElse(0);
         if (version <= applied) {
-            return; // already applied: a resent event changes nothing
+            return false; // already applied: a resent event changes nothing
         }
         if (version > applied + 1) {
             throw new IllegalStateException(
                     "Version gap for job %s at %s: last applied version %d, this event is version %d. Stopping rather than skip the missing events."
                             .formatted(jobId, where(record), applied, version));
         }
+        return true;
+    }
+
+    private void project(JobEvent event) {
+        switch (event) {
+            case JobPosted e -> upsert(e.jobId(), e.boardId(), e.companyId(), e.version(), e.sourceDate(),
+                    PostedAt.of(e.sourceDate(), e.detectedAt()), e.detectedAt(), "posted", e.facts());
+            case JobDiscovered e -> upsert(e.jobId(), e.boardId(), e.companyId(), e.version(), e.sourceDate(),
+                    PostedAt.of(e.sourceDate(), e.detectedAt()), e.detectedAt(), "discovered", e.facts());
+            case JobChanged e -> {
+                JobRow row = jobs.findById(e.jobId()).orElseThrow();
+                // Facts read.job doesn't keep (the description's fingerprint, the site's own id) only reach the timeline.
+                var changes = e.changes();
+                String title = changes.containsKey("title") ? (String) changes.get("title").after() : row.getTitle();
+                String url = changes.containsKey("url") ? (String) changes.get("url").after() : row.getUrl();
+                List<?> locations = changes.containsKey("locations")
+                        ? (List<?>) changes.get("locations").after() : row.getLocations();
+                String workMode = changes.containsKey("workMode")
+                        ? WorkMode.fromWireName((String) changes.get("workMode").after()).wireName() : row.getWorkMode();
+                jobs.upsert(e.jobId(), e.boardId(), e.companyId(), title, url, locations.toArray(String[]::new),
+                        workMode, row.getSourceDate(), row.getPostedAt(), row.getFirstSeenAt(), row.getOrigin(),
+                        e.version());
+            }
+            // When Tacho decided it was gone. It really closed sometime between lastSeenAt and firstMissingAt;
+            // the timeline shows the moment Tacho knew, like every other entry.
+            case JobClosed e -> jobs.close(e.jobId(), e.detectedAt(), e.version());
+            case JobReopened e -> {
+                JobRow row = jobs.findById(e.jobId()).orElseThrow();
+                // Without a site date, the job keeps its first sighting as its posted date, not the reopening.
+                upsert(e.jobId(), e.boardId(), e.companyId(), e.version(), e.sourceDate(),
+                        PostedAt.of(e.sourceDate(), row.getFirstSeenAt()), row.getFirstSeenAt(), row.getOrigin(),
+                        e.facts());
+            }
+        }
+    }
+
+    private void upsert(String jobId, String boardId, String companyId, int version, String sourceDate,
+            Instant postedAt, Instant firstSeenAt, String origin, JobFacts facts) {
         jobs.upsert(jobId, boardId, companyId, facts.title(), facts.url(), facts.locations().toArray(String[]::new),
-                facts.workMode().wireName(), sourceDate, PostedAt.of(sourceDate, detectedAt), detectedAt, origin,
-                version);
+                facts.workMode().wireName(), sourceDate, postedAt, firstSeenAt, origin, version);
     }
 
     private static String where(ConsumerRecord<?, ?> record) {

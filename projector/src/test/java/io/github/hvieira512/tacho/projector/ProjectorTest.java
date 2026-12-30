@@ -170,8 +170,7 @@ class ProjectorTest {
                         "title", change("Backend Engineer", "Senior Backend Engineer"),
                         "locations", change(List.of("Lisbon, Portugal", "Porto, Portugal"), List.of("Remote")))),
                 changed("job", 3, Map.of("descriptionFingerprint", change("sha256:9b2e7d41c0a3f685", "sha256:00"))),
-                new JobClosed("sha256:closed", jobId("job"), "greenhouse:riskified", "riskified", "snapshot-4", 4,
-                        LATER, CloseReason.VANISHED, DETECTED, LATER));
+                closed("job", 4));
         runUntilPast(4);
 
         JobRow changedThenClosed = jobs.findById(jobId("job")).orElseThrow();
@@ -204,6 +203,47 @@ class ProjectorTest {
                         "4 job.closed closed: vanished",
                         "5 job.reopened reopened"),
                 timeline("job"));
+    }
+
+    @Test
+    void aWorkModeChangeUpdatesTheJobAndAFactReadJobDoesNotKeepOnlyReachesTheTimeline() throws Exception {
+        send(posted("job", 1, "Backend Engineer", null),
+                changed("job", 2, Map.of("workMode", change("hybrid", "remote"), "siteJobId", change("1", "2"))));
+
+        runUntilPast(2);
+
+        JobRow row = jobs.findById(jobId("job")).orElseThrow();
+        assertEquals("remote", row.getWorkMode());
+        assertEquals("Backend Engineer", row.getTitle());
+        assertEquals(2, row.getVersion());
+        assertEquals(List.of("1 job.posted posted", "2 job.changed site id and work mode changed"), timeline("job"));
+    }
+
+    @Test
+    void aReopenWithoutASiteDateKeepsTheDatesTheJobHad() throws Exception {
+        JobPosted post = posted("job", 1, "Backend Engineer", "2026-12-29");
+        send(post, closed("job", 2),
+                new JobReopened("sha256:reopened", post.jobId(), post.boardId(), post.companyId(), "snapshot-3", 3,
+                        LATER.plusSeconds(3600), null, post.facts()));
+
+        runUntilPast(3);
+
+        JobRow row = jobs.findById(jobId("job")).orElseThrow();
+        assertEquals("open", row.getStatus());
+        assertEquals("2026-12-29", row.getSourceDate());
+        assertEquals(Instant.parse("2026-12-29T00:00:00Z"), row.getPostedAt());
+    }
+
+    @Test
+    void aChangeToAClosedJobStopsTheProjectorInsteadOfReopeningIt() throws Exception {
+        send(posted("job", 1, "Backend Engineer", null), closed("job", 2),
+                changed("job", 3, Map.of("title", change("Backend Engineer", "SRE"))));
+
+        Future<?> run = executor.submit(projector::run);
+
+        var failure = assertThrows(ExecutionException.class, () -> run.get(60, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertEquals("closed", jobs.findById(jobId("job")).orElseThrow().getStatus());
     }
 
     @Test
@@ -282,6 +322,11 @@ class ProjectorTest {
     private JobChanged changed(String name, int version, Map<String, JobChanged.Change> changes) {
         return new JobChanged("sha256:" + name + version, jobId(name), "greenhouse:riskified", "riskified",
                 "snapshot-" + version, version, DETECTED, changes);
+    }
+
+    private JobClosed closed(String name, int version) {
+        return new JobClosed("sha256:closed" + name + version, jobId(name), "greenhouse:riskified", "riskified",
+                "snapshot-" + version, version, LATER, CloseReason.VANISHED, DETECTED, LATER);
     }
 
     private static JobChanged.Change change(Object before, Object after) {

@@ -1,0 +1,53 @@
+openapi: 3.1.0
+info:
+  title: Tacho API
+  version: 0.1.0
+  description: What the web app reads. The API and the page are both checked against this file.
+paths:
+  /api/jobs:
+    get:
+      operationId: listJobs
+      summary: List open jobs
+      responses:
+        "200":
+          description: Every open job.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Job"
+components:
+  schemas:
+    Job:
+      type: object
+      additionalProperties: false
+      required: [jobId, title, companyName, url, locations, workMode, postedAt]
+      properties:
+        jobId:
+          type: string
+          description: Stable id made of hiring system, board and the system's own id.
+          examples: ["greenhouse:soficonv:4412907"]
+        title:
+          type: string
+          description: Job title as the company wrote it.
+        companyName:
+          type: string
+          description: Name of the hiring company.
+        url:
+          type: string
+          format: uri
+          description: Link to the original posting on the company's site.
+        locations:
+          type: array
+          items:
+            type: string
+          description: Place names as the posting lists them; may be empty.
+        workMode:
+          type: string
+          enum: [remote, hybrid, onsite, unknown]
+          description: Where the work happens; unknown when the posting doesn't say.
+        postedAt:
+          type: string
+          format: date-time
+          description: The date the site gives for the posting, or when Tacho first saw it if the site gives none.

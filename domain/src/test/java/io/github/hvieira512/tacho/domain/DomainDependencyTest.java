@@ -16,6 +16,5 @@ class DomainDependencyTest {
             .should().onlyDependOnClassesThat().resideInAnyPackage(
                     "java..",
                     "io.github.hvieira512.tacho.domain..",
-                    "io.github.hvieira512.tacho.events..")
-            .allowEmptyShould(true);
+                    "io.github.hvieira512.tacho.events..");
 }

@@ -29,6 +29,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.testcontainers.postgresql.PostgreSQLContainer;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.databind.node.ObjectNode;
 
 /**
  * Calls the real endpoint, backed by a real PostgreSQL migrated with the real migrations, and checks the answer
@@ -84,6 +85,15 @@ class JobsContractTest {
 
         // Job lists every field as required and allows no others, so this also checks the field set exactly.
         assertEquals(List.of(), validate(body));
+    }
+
+    @Test
+    void the_contract_rejects_a_field_it_does_not_list() throws Exception {
+        JsonNode body = getJobs();
+        ((ObjectNode) body.get(0)).put("status", "open");
+
+        // Job reaches its fields through allOf, so it relies on unevaluatedProperties to refuse extra ones.
+        assertEquals(1, validate(body).size());
     }
 
     @Test

@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { type Ref, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { components } from './api'
 
 type Job = components['schemas']['Job']
@@ -137,6 +137,12 @@ function JobItem({ job }: { job: Job }) {
 
 function JobPage({ jobId }: { jobId: string }) {
   const [state, setState] = useState<JobState>({ status: 'loading' })
+  const heading = useRef<HTMLHeadingElement>(null)
+
+  // A hash change keeps the list's scroll position and focus; a new page should start at its top, and
+  // focusing the heading tells a screen reader user that the page changed.
+  useEffect(() => window.scrollTo(0, 0), [])
+  useEffect(() => heading.current?.focus(), [state.status])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -175,19 +181,23 @@ function JobPage({ jobId }: { jobId: string }) {
       )}
       {state.status === 'notFound' && (
         <>
-          <h1>Job not found</h1>
+          <h1 tabIndex={-1} ref={heading}>
+            Job not found
+          </h1>
           <p>Tacho has no job with this address.</p>
         </>
       )}
-      {state.status === 'loaded' && <JobView job={state.job} />}
+      {state.status === 'loaded' && <JobView job={state.job} heading={heading} />}
     </main>
   )
 }
 
-function JobView({ job }: { job: JobDetail }) {
+function JobView({ job, heading }: { job: JobDetail; heading: Ref<HTMLHeadingElement> }) {
   return (
     <>
-      <h1>{job.title}</h1>
+      <h1 tabIndex={-1} ref={heading}>
+        {job.title}
+      </h1>
       <p className="facts">{facts(job)}</p>
       <p className="facts">
         Posted{' '}

@@ -14,15 +14,22 @@ const fixtureApi: Plugin = {
   configureServer(server) {
     // Mounted on /api/jobs, so req.url is what follows it: '/' for the list, '/<encoded id>' for one job.
     server.middlewares.use('/api/jobs', (req, res) => {
-      res.setHeader('Content-Type', 'application/json')
       if (req.url === '/') {
+        res.setHeader('Content-Type', 'application/json')
         res.end(readFileSync(new URL('./fixtures/jobs.json', import.meta.url)))
         return
       }
       const details = JSON.parse(readFileSync(new URL('./fixtures/job-details.json', import.meta.url), 'utf8'))
-      const job = details[decodeURIComponent(req.url!.slice(1))]
-      if (job) {
-        res.end(JSON.stringify(job))
+      let jobId = ''
+      try {
+        jobId = decodeURIComponent(req.url!.slice(1))
+      } catch {
+        // A malformed id is an unknown one: 404 below.
+      }
+      // hasOwn, so an id like "constructor" isn't found on the object's prototype.
+      if (Object.hasOwn(details, jobId)) {
+        res.setHeader('Content-Type', 'application/json')
+        res.end(JSON.stringify(details[jobId]))
       } else {
         res.statusCode = 404
         res.end()

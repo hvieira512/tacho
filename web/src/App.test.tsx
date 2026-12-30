@@ -1,8 +1,13 @@
 import { cleanup, render, screen } from '@testing-library/react'
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import jobDetails from '../fixtures/job-details.json'
 import jobs from '../fixtures/jobs.json'
 import App from './App'
+
+// jsdom doesn't implement scrolling.
+beforeEach(() => {
+  vi.stubGlobal('scrollTo', vi.fn())
+})
 
 afterEach(() => {
   cleanup()
@@ -62,7 +67,8 @@ test('shows a job and its timeline when the address names it', async () => {
   window.location.hash = '#/jobs/example%3Aexample-co%3A4'
   render(<App />)
 
-  expect(await screen.findByRole('heading', { name: 'Senior Data Engineer (fake job)' })).toBeTruthy()
+  const heading = await screen.findByRole('heading', { name: 'Senior Data Engineer (fake job)' })
+  expect(document.activeElement).toBe(heading)
   expect(fetch.mock.calls[0][0]).toBe('/api/jobs/example%3Aexample-co%3A4')
   expect(screen.getByText(/Closed/).textContent).toContain('15/12/2026')
   expect(screen.getAllByRole('listitem').map((item) => item.textContent)).toEqual([

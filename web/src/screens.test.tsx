@@ -49,8 +49,8 @@ function open(hash: string) {
   render(<App />)
 }
 
-test('the bottom bar links every screen and marks the current one', async () => {
-  serve({ 'GET /api/jobs?match=true': [Response.json([])] })
+test('the app opens on Today, and the bottom bar links every screen and marks the current one', async () => {
+  serve({ 'GET /api/today': [Response.json({ since: null, until: null, entries: [] })] })
   open('')
 
   const bar = screen.getByRole('navigation', { name: 'Screens' })
@@ -60,8 +60,8 @@ test('the bottom bar links every screen and marks the current one', async () => 
     '#/companies',
     '#/settings',
   ])
-  expect(within(bar).getByRole('link', { name: 'Jobs' }).getAttribute('aria-current')).toBe('page')
-  await screen.findByText('No matching jobs right now.')
+  expect(within(bar).getByRole('link', { name: 'Today' }).getAttribute('aria-current')).toBe('page')
+  expect(await screen.findByText('Nothing new for you since then.')).toBeTruthy()
 })
 
 test('Today lists the news since the last visit, then marks it seen up to the until it was given', async () => {
@@ -116,6 +116,14 @@ test('Today shows an error when the API fails, and marks nothing seen', async ()
 
   expect(await screen.findByRole('alert')).toBeTruthy()
   expect(sent(fetch, 'POST /api/today/seen')).toEqual([])
+})
+
+test('#/ is the job list', async () => {
+  serve({ 'GET /api/jobs?match=true': [Response.json([])] })
+  open('#/')
+
+  expect(await screen.findByText('No matching jobs right now.')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Jobs' }).getAttribute('aria-current')).toBe('page')
 })
 
 const companies = [

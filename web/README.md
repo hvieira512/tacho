@@ -1,6 +1,6 @@
 # Tacho web
 
-Five views, all reading the API described in [`../openapi.yaml`](../openapi.yaml), picked by the address with no router: the list of open jobs from `GET /api/jobs` (only those matching the profile, `?match=true`, unless "Show all" is ticked) at `#/`; one job with its timeline from `GET /api/jobs/{jobId}` at `#/jobs/<encoded id>`; Today (`#/today`), what happened to matching jobs since the last visit, which it then marks seen; Companies (`#/companies`), with a mute switch each; and Settings (`#/settings`), the profile's filters, quiet hours and merge window. A bar at the bottom links the four screens.
+Five views, all reading the API described in [`../openapi.yaml`](../openapi.yaml), picked by the address with no router: the list of open jobs from `GET /api/jobs` (only those matching the profile, `?match=true`, unless "Show all" is ticked) at `#/`; one job with its timeline from `GET /api/jobs/{jobId}` at `#/jobs/<encoded id>`; Today (`#/today`), what happened to matching jobs since the last visit, which it then marks seen; Companies (`#/companies`), with a mute switch each; and Settings (`#/settings`), the profile's filters, quiet hours and merge window. The app opens on Today. A bar at the bottom links the four screens.
 
 Needs Node 22.22.2 or newer; developed on Node 26.
 

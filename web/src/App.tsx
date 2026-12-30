@@ -19,8 +19,8 @@ type JobState =
   | { status: 'notFound' }
   | { status: 'loaded'; job: JobDetail }
 
-// The address picks the view: #/jobs/<encoded id> is one job, #/today, #/companies and #/settings their screens,
-// anything else is the list.
+// The address picks the view: the bare address opens on Today, the design's first screen; #/jobs/<encoded id> is
+// one job, #/today, #/companies and #/settings their screens, and anything else (#/) is the list.
 // A hash rather than a path: plain links and the browser's back and forward buttons just work,
 // with no router library and nothing for a server to map back to index.html.
 function onHashChange(callback: () => void) {
@@ -40,6 +40,7 @@ function jobIdFrom(hash: string) {
 }
 
 const screens: Record<string, ComponentType> = {
+  '': Today,
   '#/today': Today,
   '#/companies': Companies,
   '#/settings': Settings,
@@ -66,8 +67,8 @@ const tabs = [
 ]
 
 function BottomBar({ hash }: { hash: string }) {
-  // The list answers to any address no other view claims; '' is the bare address the app opens on.
-  const current = hash === '' ? '#/' : hash
+  // '' is the bare address the app opens on: Today.
+  const current = hash === '' ? '#/today' : hash
   return (
     <nav className="bottom-bar" aria-label="Screens">
       {tabs.map((tab) => (

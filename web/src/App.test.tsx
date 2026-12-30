@@ -9,6 +9,11 @@ beforeEach(() => {
   vi.stubGlobal('scrollTo', vi.fn())
 })
 
+// These tests are about the job list and the job page, so they start on the list's address.
+beforeEach(() => {
+  window.location.hash = '#/'
+})
+
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()

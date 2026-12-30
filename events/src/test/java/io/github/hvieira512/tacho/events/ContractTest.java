@@ -80,6 +80,22 @@ class ContractTest {
         assertFalse(validate(contractOf(sample), json).isEmpty(), sample + " should not validate");
     }
 
+    @ParameterizedTest
+    @MethodSource("invalidSamplesRecordsCanSee")
+    void invalid_sample_is_rejected_by_its_record(Path sample) {
+        JsonNode json = MAPPER.readTree(sample.toFile());
+
+        assertThrows(Exception.class, () -> MAPPER.treeToValue(json, CONTRACTS.get(contractOf(sample))), sample + " should not read");
+    }
+
+    // Records don't check these by design: type is not read back, sourceDate stays the site's text, a
+    // missing before/after reads as null (see docs/decisions.md), and a snapshot with both jobs and sameAs is read
+    // as whichever kind Jackson deduces; only the schema's oneOf rejects it.
+    static Stream<Path> invalidSamplesRecordsCanSee() throws IOException {
+        return invalidSamples().filter(s -> !s.getFileName().toString().matches(
+                ".*\\.(wrong-type|posted-type|change-without-before|bad-source-date|full-and-unchanged)\\.json"));
+    }
+
     @Test
     void every_contract_has_a_valid_and_an_invalid_sample() throws IOException {
         for (String contract : CONTRACTS.keySet()) {

@@ -34,7 +34,8 @@ public record JobChanged(
         Objects.requireNonNull(detectedAt, "detectedAt");
         if (version < 2) throw new IllegalArgumentException("version must be at least 2, was " + version);
         if (Objects.requireNonNull(changes, "changes").isEmpty()) throw new IllegalArgumentException("changes is empty");
-        // Sorted, so the same event is always written as the same bytes.
+        if (changes.containsKey("")) throw new IllegalArgumentException("changes has an empty fact name");
+        // Sorted, so the facts of the same event are always written in the same order.
         changes = Collections.unmodifiableSortedMap(new TreeMap<>(changes));
     }
 

@@ -21,11 +21,60 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/jobs/{jobId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** One job, open or closed, with its history */
+        get: operations["getJob"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        Job: {
+        Job: components["schemas"]["JobFacts"];
+        JobDetail: {
+            /** @enum {string} */
+            status: "open" | "closed";
+            /**
+             * Format: date-time
+             * @description When Tacho closed the job; null while it is open.
+             */
+            closedAt: string | null;
+            /** @description Everything Tacho recorded about the job, oldest first. */
+            timeline: components["schemas"]["TimelineEntry"][];
+        } & components["schemas"]["JobFacts"];
+        TimelineEntry: {
+            /**
+             * @description The event's type. Open, so a new kind of event doesn't break the page.
+             * @example job.posted
+             * @example job.discovered
+             * @example job.changed
+             * @example job.closed
+             * @example job.reopened
+             */
+            type: string;
+            /**
+             * Format: date-time
+             * @description When Tacho detected it.
+             */
+            at: string;
+            /** @description The job's version after this event; goes up by one per event. */
+            version: number;
+            /** @description Short human text, e.g. "title changed" or "closed: vanished". */
+            summary: string;
+        };
+        JobFacts: {
             /**
              * @description Stable id made of hiring system, board and the system's own id.
              * @example greenhouse:soficonv:4412907
@@ -79,6 +128,36 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["Job"][];
                 };
+            };
+        };
+    };
+    getJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The job's id. It contains ':', so clients percent-encode it in the path. */
+                jobId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The job's facts, status and timeline. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobDetail"];
+                };
+            };
+            /** @description Tacho has never seen a job with this id. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
         };
     };

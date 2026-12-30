@@ -17,11 +17,73 @@ paths:
                 type: array
                 items:
                   $ref: "#/components/schemas/Job"
+  /api/jobs/{jobId}:
+    get:
+      operationId: getJob
+      summary: One job, open or closed, with its history
+      parameters:
+        - name: jobId
+          in: path
+          required: true
+          description: The job's id. It contains ':', so clients percent-encode it in the path.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: The job's facts, status and timeline.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/JobDetail"
+        "404":
+          description: Tacho has never seen a job with this id.
 components:
   schemas:
+    # Job and JobDetail share JobFacts. Each forbids other fields with unevaluatedProperties, which, unlike
+    # additionalProperties, also sees the fields declared inside allOf.
     Job:
+      allOf:
+        - $ref: "#/components/schemas/JobFacts"
+      unevaluatedProperties: false
+    JobDetail:
+      allOf:
+        - $ref: "#/components/schemas/JobFacts"
+      required: [status, closedAt, timeline]
+      properties:
+        status:
+          type: string
+          enum: [open, closed]
+        closedAt:
+          type: [string, "null"]
+          format: date-time
+          description: When Tacho closed the job; null while it is open.
+        timeline:
+          type: array
+          description: Everything Tacho recorded about the job, oldest first.
+          items:
+            $ref: "#/components/schemas/TimelineEntry"
+      unevaluatedProperties: false
+    TimelineEntry:
       type: object
       additionalProperties: false
+      required: [type, at, version, summary]
+      properties:
+        type:
+          type: string
+          description: The event's type. Open, so a new kind of event doesn't break the page.
+          examples: [job.posted, job.discovered, job.changed, job.closed, job.reopened]
+        at:
+          type: string
+          format: date-time
+          description: When Tacho detected it.
+        version:
+          type: integer
+          description: The job's version after this event; goes up by one per event.
+        summary:
+          type: string
+          description: 'Short human text, e.g. "title changed" or "closed: vanished".'
+    JobFacts:
+      type: object
       required: [jobId, title, companyName, url, locations, workMode, postedAt]
       properties:
         jobId:

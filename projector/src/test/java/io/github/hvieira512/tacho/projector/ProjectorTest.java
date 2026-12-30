@@ -1,0 +1,205 @@
+package io.github.hvieira512.tacho.projector;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import io.github.hvieira512.tacho.events.JobFacts;
+import io.github.hvieira512.tacho.events.JobPosted;
+import io.github.hvieira512.tacho.events.WorkMode;
+import io.github.hvieira512.tacho.persistence.JobRow;
+import io.github.hvieira512.tacho.persistence.JobRowRepository;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.serialization.StringSerializer;
+import org.flywaydb.core.Flyway;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.testcontainers.kafka.KafkaContainer;
+import org.testcontainers.postgresql.PostgreSQLContainer;
+import tools.jackson.databind.json.JsonMapper;
+
+/** The projector against a real Kafka and a real PostgreSQL, migrated with the real migrations. */
+@SpringBootTest
+class ProjectorTest {
+
+    private static final String PROJECTOR_PASSWORD = "projector-test";
+    private static final PostgreSQLContainer POSTGRES = new PostgreSQLContainer("postgres:18.7");
+    private static final KafkaContainer KAFKA = new KafkaContainer("apache/kafka:4.4.0");
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final Instant DETECTED = Instant.parse("2026-12-30T09:40:00Z");
+
+    // Started once for the whole class; Testcontainers removes them when the JVM ends.
+    static {
+        POSTGRES.start();
+        KAFKA.start();
+        Flyway.configure()
+                .dataSource(POSTGRES.getJdbcUrl(), POSTGRES.getUsername(), POSTGRES.getPassword())
+                .locations("filesystem:../db/migration")
+                .placeholders(Map.of("projector_password", PROJECTOR_PASSWORD))
+                .load()
+                .migrate();
+    }
+
+    @DynamicPropertySource
+    static void connectAsTheProjector(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", () -> "tacho_projector");
+        registry.add("spring.datasource.password", () -> PROJECTOR_PASSWORD);
+    }
+
+    @Autowired
+    Projection projection;
+
+    @Autowired
+    JobRowRepository jobs;
+
+    @Autowired
+    JdbcTemplate jdbc;
+
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    // A fresh topic per test, so each test starts from an empty log and no saved position.
+    private final String topic = "job.events." + UUID.randomUUID();
+    private Projector projector;
+
+    @BeforeEach
+    void createTopic() throws Exception {
+        try (var admin = Admin.create(Map.of(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers()))) {
+            admin.createTopics(List.of(new NewTopic(topic, 3, (short) 1))).all().get();
+        }
+        projector = new Projector(KAFKA.getBootstrapServers(), topic, projection);
+    }
+
+    @AfterEach
+    void stopExecutor() {
+        projector.stop();
+        executor.shutdownNow();
+    }
+
+    @Test
+    void postedEventsLandInReadJob() throws Exception {
+        send(posted("withDate", 1, "Backend Engineer", "2026-12-29"), posted("withoutDate", 1, "SRE", null));
+
+        runUntilPast(2);
+
+        JobRow withDate = jobs.findById(jobId("withDate")).orElseThrow();
+        assertEquals("Backend Engineer", withDate.getTitle());
+        assertEquals("greenhouse:riskified", withDate.getBoardId());
+        assertEquals("riskified", withDate.getCompanyId());
+        assertEquals("https://job-boards.greenhouse.io/riskified/jobs/1", withDate.getUrl());
+        assertEquals(List.of("Lisbon, Portugal", "Porto, Portugal"), withDate.getLocations());
+        assertEquals("hybrid", withDate.getWorkMode());
+        assertEquals("2026-12-29", withDate.getSourceDate());
+        assertEquals(Instant.parse("2026-12-29T00:00:00Z"), withDate.getPostedAt());
+        assertEquals(DETECTED, withDate.getFirstSeenAt());
+        assertEquals("posted", withDate.getOrigin());
+        assertEquals("open", withDate.getStatus());
+        assertEquals(1, withDate.getVersion());
+
+        assertEquals(DETECTED, jobs.findById(jobId("withoutDate")).orElseThrow().getPostedAt());
+    }
+
+    @Test
+    void aRestartCarriesOnFromTheSavedPositionAndReadsNothingAgain() throws Exception {
+        send(posted("first", 1, "Backend Engineer", null));
+        runUntilPast(1);
+        projector.stop();
+
+        // Make the row look unapplied. If the restart read the first event again, the version guard would let it
+        // through and put the title back; only seeking to the saved position keeps this edit.
+        jdbc.update("update read.job set title = 'edited by the test', version = 0 where job_id = ?", jobId("first"));
+
+        send(posted("second", 1, "SRE", null));
+        projector = new Projector(KAFKA.getBootstrapServers(), topic, projection);
+        runUntilPast(2);
+
+        assertEquals("edited by the test", jobs.findById(jobId("first")).orElseThrow().getTitle());
+        assertEquals("SRE", jobs.findById(jobId("second")).orElseThrow().getTitle());
+    }
+
+    @Test
+    void anEventAlreadyAppliedChangesNothing() throws Exception {
+        send(posted("job", 1, "Backend Engineer", null), posted("job", 1, "A different title", null));
+
+        runUntilPast(2);
+
+        JobRow row = jobs.findById(jobId("job")).orElseThrow();
+        assertEquals("Backend Engineer", row.getTitle());
+        assertEquals(1, row.getVersion());
+    }
+
+    @Test
+    void aVersionGapStopsTheProjectorWithoutApplyingOrSkipping() throws Exception {
+        send(posted("job", 2, "Backend Engineer", null));
+
+        Future<?> run = executor.submit(projector::run);
+
+        var failure = assertThrows(ExecutionException.class, () -> run.get(60, TimeUnit.SECONDS));
+        assertInstanceOf(IllegalStateException.class, failure.getCause());
+        assertTrue(failure.getCause().getMessage().contains("Version gap for job " + jobId("job")),
+                failure.getCause().getMessage());
+        assertFalse(jobs.existsById(jobId("job")));
+        assertEquals(0, savedOffsets(), "the position must not move past the event it couldn't apply");
+    }
+
+    private String jobId(String name) {
+        return "greenhouse:riskified:" + topic + ":" + name;
+    }
+
+    private JobPosted posted(String name, int version, String title, String sourceDate) {
+        var facts = new JobFacts("1", title, "https://job-boards.greenhouse.io/riskified/jobs/1",
+                List.of("Lisbon, Portugal", "Porto, Portugal"), WorkMode.HYBRID, "sha256:9b2e7d41c0a3f685");
+        return new JobPosted("sha256:" + name + version, jobId(name), "greenhouse:riskified", "riskified",
+                "snapshot-1", version, DETECTED, sourceDate, facts);
+    }
+
+    private void send(JobPosted... events) throws Exception {
+        try (var producer = new KafkaProducer<String, String>(Map.of(
+                ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, KAFKA.getBootstrapServers(),
+                ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, StringSerializer.class,
+                ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, StringSerializer.class))) {
+            for (JobPosted event : events) {
+                producer.send(new ProducerRecord<>(topic, event.jobId(), JSON.writeValueAsString(event))).get();
+            }
+        }
+    }
+
+    /** Runs the projector until it has saved a position past this many records in total, then stops it. */
+    private void runUntilPast(long records) throws Exception {
+        Future<?> run = executor.submit(projector::run);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(60);
+        while (savedOffsets() < records) {
+            if (run.isDone()) run.get(); // surfaces the projector's error
+            if (System.nanoTime() > deadline) throw new AssertionError("projector did not reach " + records);
+            Thread.sleep(100);
+        }
+        projector.stop();
+        run.get(10, TimeUnit.SECONDS);
+    }
+
+    private long savedOffsets() {
+        return jdbc.queryForObject(
+                "select coalesce(sum(next_offset), 0) from read.consumer_offset where topic = ?", Long.class, topic);
+    }
+}

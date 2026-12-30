@@ -18,14 +18,17 @@ To run one program from the laptop instead, against `docker compose up`: `./mvnw
 
 ## Rebuilding the read model from events
 
-The read tables (`read.job`, `read.job_event`) are disposable: everything in them comes from `job.events`. To check that, the projector can replay every event into the `rebuild` schema and compare it row by row with `read`. With `docker compose --profile app up` running:
+The read tables (`read.job`, `read.job_event`) are disposable: everything in them comes from `job.events`. To check that, the projector can replay every event into the `rebuild` schema and compare it row by row with `read`. Start everything with `docker compose --profile app up --build` first, so the images know the `rebuild` argument and migration V6 has run. Then:
 
 ```sh
-docker compose --profile app stop projector    # so live and rebuild have read the same events
+docker compose --profile app stop detector     # the only writer of job.events: no new events from here on
+sleep 10                                        # let the live projector catch up on what is already there
 docker compose --profile app run --rm projector rebuild
 echo $?                                         # 0: they match; 1: the log lists every row found on one side only
-docker compose --profile app start projector
+docker compose --profile app start detector
 ```
+
+An event that lands between the live projector and the rebuild would show up as a difference that isn't one, hence stopping the detector.
 
 It logs the row count of each table when they match. The live tables are never touched; rerunning it empties `rebuild` first.
 

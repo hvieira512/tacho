@@ -9,4 +9,6 @@ create table rebuild.job_event (like read.job_event including all);
 create table rebuild.consumer_offset (like read.consumer_offset including all);
 
 grant usage on schema rebuild to tacho_projector;
-grant select, insert, update, truncate on all tables in schema rebuild to tacho_projector;
+-- The same privileges as on the read twins, plus truncate to empty them before each rebuild.
+grant select, insert, update, truncate on rebuild.job, rebuild.consumer_offset to tacho_projector;
+grant select, insert, truncate on rebuild.job_event to tacho_projector;

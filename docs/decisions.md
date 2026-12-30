@@ -169,7 +169,8 @@ All use zstd. The transaction and offsets topics have a replication factor of 1,
 - A failed read sends nothing and is logged.
 - A snapshot counts as sent only once Kafka acknowledges it, so a marker never points at a snapshot that didn't arrive.
 - "Same content" compares the lists of job records directly; records compare by value, so no hash is needed.
-- Boards are read one at a time, every 10 minutes counted from the end of the last round, plus up to a minute of random jitter.
+- Boards are read one at a time, every 10 minutes counted from the end of the last round, plus up to a minute of random jitter. The first round also waits 10 minutes after start-up, so a poller restarting in a loop never reads a board more often. Only one poller runs.
+- The snapshot carries the board's `companyId` from `ref.board`, so the detector doesn't need the database.
 
 **Why.** The detector needs a full list at least daily and after restarts to trust its picture; in between, a marker saves sending the same few hundred jobs six times an hour.
 

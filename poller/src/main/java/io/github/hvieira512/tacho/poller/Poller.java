@@ -25,7 +25,6 @@ class Poller {
     private static final Logger log = LoggerFactory.getLogger(Poller.class);
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
-    /** @param companyId not sent yet: the snapshot gains it with the detector (PR 5) */
     record Board(String id, String companyId, String system, String slug) {}
 
     private final JdbcClient db;
@@ -49,7 +48,8 @@ class Poller {
     }
 
     // A fixed delay counts from the end of the last round, so no board is read more often than the interval.
-    @Scheduled(fixedDelayString = "${tacho.poller.interval}")
+    // The first round waits an interval too, so a poller restarting in a loop can't read a board more often.
+    @Scheduled(initialDelayString = "${tacho.poller.interval}", fixedDelayString = "${tacho.poller.interval}")
     void pollActiveBoards() throws InterruptedException {
         // Jitter, so rounds don't land on the same second every time.
         Thread.sleep(ThreadLocalRandom.current().nextLong(maxJitter.toMillis() + 1));
@@ -75,12 +75,12 @@ class Poller {
             throw new IllegalStateException("no reader for system " + board.system());
         }
         FeedReader.Outcome outcome = reader.read(board.slug());
-        var snapshot = decider.decide(board.id(), outcome);
+        var snapshot = decider.decide(board, outcome);
         if (snapshot.isEmpty() && outcome instanceof FeedReader.Outcome.Unchanged) {
             // A 304 when a full snapshot is due: ask once more, without the ETag, rather than wait a whole round.
             reader.forget(board.slug());
             outcome = reader.read(board.slug());
-            snapshot = decider.decide(board.id(), outcome);
+            snapshot = decider.decide(board, outcome);
         }
         switch (outcome) {
             case FeedReader.Outcome.Failed failed -> log.warn("Reading {} failed: {}", board.id(), failed.reason());

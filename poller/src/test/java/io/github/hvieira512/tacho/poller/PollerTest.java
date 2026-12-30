@@ -108,6 +108,7 @@ class PollerTest {
         BoardSnapshot.Full full = assertInstanceOf(BoardSnapshot.Full.class, parse(records.get(0)));
         assertTrue(full.complete());
         assertEquals(3, full.jobs().size());
+        assertEquals("complyadvantage", full.companyId());
         BoardSnapshot.Unchanged unchanged = assertInstanceOf(BoardSnapshot.Unchanged.class, parse(records.get(1)));
         assertEquals(full.snapshotId(), unchanged.sameAs());
         assertTrue(unchanged.takenAt().isAfter(full.takenAt()));

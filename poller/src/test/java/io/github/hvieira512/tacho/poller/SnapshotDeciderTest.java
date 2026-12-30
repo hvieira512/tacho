@@ -18,7 +18,7 @@ import org.junit.jupiter.api.Test;
 
 class SnapshotDeciderTest {
 
-    private static final String BOARD = "greenhouse:acme";
+    private static final Poller.Board BOARD = new Poller.Board("greenhouse:acme", "acme", "greenhouse", "acme");
     private static final Instant START = Instant.parse("2026-12-30T10:00:00Z");
     private static final List<BoardSnapshot.Job> JOBS = List.of(job("1"), job("2"));
 
@@ -47,7 +47,8 @@ class SnapshotDeciderTest {
 
         assertTrue(full.complete());
         assertEquals(JOBS, full.jobs());
-        assertEquals(BOARD, full.boardId());
+        assertEquals(BOARD.id(), full.boardId());
+        assertEquals("acme", full.companyId());
         assertEquals(START, full.takenAt());
     }
 
@@ -130,7 +131,7 @@ class SnapshotDeciderTest {
     void boardsAreKeptApart() {
         sendAndGet(new Outcome.Complete(JOBS));
 
-        BoardSnapshot other = decider.decide("greenhouse:other", new Outcome.Complete(JOBS)).orElseThrow();
+        BoardSnapshot other = decider.decide(new Poller.Board("greenhouse:other", "other", "greenhouse", "other"), new Outcome.Complete(JOBS)).orElseThrow();
 
         assertInstanceOf(BoardSnapshot.Full.class, other);
     }

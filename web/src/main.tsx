@@ -11,5 +11,5 @@ createRoot(document.getElementById('root')!).render(
 
 // Only in a production build: in `npm run dev` a cached shell would hide the changes being made.
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
-  navigator.serviceWorker.register('/sw.js')
+  navigator.serviceWorker.register('/sw.js', { type: 'module' }).catch(console.error)
 }

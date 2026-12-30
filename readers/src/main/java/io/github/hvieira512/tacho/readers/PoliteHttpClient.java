@@ -98,24 +98,18 @@ public final class PoliteHttpClient {
                 throw new IOException("robots.txt disallows " + current);
             }
             // The ETag belongs to the URL asked for, not to wherever it redirects.
-            try (okhttp3.Response response = send(current, redirects == 0 ? ifNoneMatch : null)) {
-                if (!response.isRedirect()) {
-                    return new Response(
-                            response.code(),
-                            response.header("Content-Type"),
-                            response.header("ETag"),
-                            read(response.body()));
-                }
-                String location = response.header("Location");
-                HttpUrl next = location == null ? null : current.resolve(location);
-                if (next == null) {
-                    throw new IOException("redirect without a usable Location from " + current);
-                }
-                if (redirects == MAX_REDIRECTS) {
-                    throw new IOException("more than " + MAX_REDIRECTS + " redirects from " + url);
-                }
-                current = next;
+            Hop hop = send(current, redirects == 0 ? ifNoneMatch : null);
+            if (hop.response() != null) {
+                return hop.response();
             }
+            HttpUrl next = hop.location() == null ? null : current.resolve(hop.location());
+            if (next == null) {
+                throw new IOException("redirect without a usable Location from " + current);
+            }
+            if (redirects == MAX_REDIRECTS) {
+                throw new IOException("more than " + MAX_REDIRECTS + " redirects from " + url);
+            }
+            current = next;
         }
     }
 
@@ -137,15 +131,20 @@ public final class PoliteHttpClient {
         return allowed;
     }
 
+    /** Fetched outside the host's lock: robots.txt may redirect to another host, whose lock that fetch takes. */
     private RobotsTxt robots(HttpUrl url) throws IOException {
         Host host = host(url);
         synchronized (host) {
-            if (host.robots == null || !clock.instant().isBefore(host.robotsFetchedAt.plus(ROBOTS_KEPT_FOR))) {
-                host.robots = fetchRobots(url);
-                host.robotsFetchedAt = clock.instant();
+            if (host.robots != null && clock.instant().isBefore(host.robotsFetchedAt.plus(ROBOTS_KEPT_FOR))) {
+                return host.robots;
             }
-            return host.robots;
         }
+        RobotsTxt robots = fetchRobots(url);
+        synchronized (host) {
+            host.robots = robots;
+            host.robotsFetchedAt = clock.instant();
+        }
+        return robots;
     }
 
     private RobotsTxt fetchRobots(HttpUrl url) throws IOException {
@@ -154,15 +153,22 @@ public final class PoliteHttpClient {
         if (response.code() >= 200 && response.code() < 300) {
             return RobotsTxt.parse(response.body());
         }
-        // RFC 9309: a missing robots.txt allows everything; a server error means stay away, and isn't kept.
-        if (response.code() >= 400 && response.code() < 500) {
+        // RFC 9309: a missing robots.txt allows everything; a server error or "too many requests" means stay away,
+        // and isn't kept.
+        if (response.code() >= 400 && response.code() < 500 && response.code() != 429) {
             return RobotsTxt.ALLOW_ALL;
         }
         throw new IOException("robots.txt unavailable (HTTP " + response.code() + ") at " + robotsUrl);
     }
 
-    /** One request per host at a time: the host's lock is held through the wait and the call. */
-    private okhttp3.Response send(HttpUrl url, String ifNoneMatch) throws IOException {
+    /** One hop: a final response, or the Location of a redirect (null when the redirect has none). */
+    private record Hop(Response response, String location) {}
+
+    /**
+     * One request per host at a time: the host's lock is held through the wait, the call and reading the body, and
+     * the gap counts from the end of the request.
+     */
+    private Hop send(HttpUrl url, String ifNoneMatch) throws IOException {
         Host host = host(url);
         synchronized (host) {
             Instant now = clock.instant();
@@ -178,16 +184,27 @@ public final class PoliteHttpClient {
                     throw new InterruptedIOException("interrupted waiting to call " + url.host());
                 }
             }
-            host.lastRequestAt = clock.instant();
             Request.Builder request = new Request.Builder().url(url).header("User-Agent", USER_AGENT);
             if (ifNoneMatch != null) {
                 request.header("If-None-Match", ifNoneMatch);
             }
-            okhttp3.Response response = http.newCall(request.build()).execute();
-            if (response.code() == 429 || response.code() == 503) {
-                host.retryAfter = retryAfter(response.header("Retry-After"), clock.instant());
+            try (okhttp3.Response response = http.newCall(request.build()).execute()) {
+                if (response.code() == 429 || response.code() == 503) {
+                    host.retryAfter = retryAfter(response.header("Retry-After"), clock.instant());
+                }
+                if (response.isRedirect()) {
+                    return new Hop(null, response.header("Location"));
+                }
+                return new Hop(
+                        new Response(
+                                response.code(),
+                                response.header("Content-Type"),
+                                response.header("ETag"),
+                                read(response.body())),
+                        null);
+            } finally {
+                host.lastRequestAt = clock.instant();
             }
-            return response;
         }
     }
 
@@ -217,6 +234,7 @@ public final class PoliteHttpClient {
         return source.readString(charset);
     }
 
+    // ponytail: never shrinks; bounded by the watchlist's hosts. Evict idle hosts if Tacho ever reads arbitrary URLs.
     private Host host(HttpUrl url) {
         return hosts.computeIfAbsent(url.scheme() + "://" + url.host() + ":" + url.port(), key -> new Host());
     }
@@ -225,7 +243,10 @@ public final class PoliteHttpClient {
         return url.encodedQuery() == null ? url.encodedPath() : url.encodedPath() + "?" + url.encodedQuery();
     }
 
-    /** False for loopback, private, link-local, carrier-grade NAT, multicast, unspecified and IPv6 local addresses. */
+    /**
+     * False for loopback, private, link-local, carrier-grade NAT, multicast, unspecified, reserved and benchmarking
+     * addresses, IPv6 local addresses, and IPv6 prefixes that tunnel to IPv4 (NAT64, 6to4, Teredo).
+     */
     static boolean isPublic(InetAddress address) {
         if (address.isAnyLocalAddress()
                 || address.isLoopbackAddress()
@@ -236,10 +257,29 @@ public final class PoliteHttpClient {
         }
         byte[] bytes = address.getAddress();
         if (address instanceof Inet6Address v6) {
-            return (bytes[0] & 0xfe) != 0xfc && !v6.isIPv4CompatibleAddress(); // fc00::/7 is unique local
+            boolean uniqueLocal = (bytes[0] & 0xfe) == 0xfc; // fc00::/7
+            boolean nat64 = startsWith(bytes, 0x00, 0x64, 0xff, 0x9b); // 64:ff9b::/96, refused as its whole /32
+            boolean sixToFour = startsWith(bytes, 0x20, 0x02); // 2002::/16
+            boolean teredo = startsWith(bytes, 0x20, 0x01, 0x00, 0x00); // 2001::/32
+            return !(uniqueLocal || nat64 || sixToFour || teredo || v6.isIPv4CompatibleAddress());
         }
-        boolean carrierGradeNat = (bytes[0] & 0xff) == 100 && (bytes[1] & 0xc0) == 64; // 100.64.0.0/10
-        return bytes[0] != 0 && !carrierGradeNat; // 0.0.0.0/8 means "this network"
+        int first = bytes[0] & 0xff;
+        int second = bytes[1] & 0xff;
+        boolean thisNetwork = first == 0; // 0.0.0.0/8
+        boolean carrierGradeNat = first == 100 && (second & 0xc0) == 64; // 100.64.0.0/10
+        boolean protocolAssignments = startsWith(bytes, 192, 0, 0); // 192.0.0.0/24
+        boolean benchmarking = first == 198 && (second & 0xfe) == 18; // 198.18.0.0/15
+        boolean reserved = (first & 0xf0) == 240; // 240.0.0.0/4, which holds 255.255.255.255 too
+        return !(thisNetwork || carrierGradeNat || protocolAssignments || benchmarking || reserved);
+    }
+
+    private static boolean startsWith(byte[] bytes, int... prefix) {
+        for (int i = 0; i < prefix.length; i++) {
+            if ((bytes[i] & 0xff) != prefix[i]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static String projectVersion() {

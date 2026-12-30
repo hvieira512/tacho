@@ -34,7 +34,9 @@ record RobotsTxt(List<Rule> rules) {
         Map<String, List<Rule>> groups = new HashMap<>();
         List<String> agents = new ArrayList<>();
         boolean inRules = false;
-        for (String rawLine : text.split("\\R")) {
+        // A byte order mark would otherwise hide the first line.
+        String body = text.startsWith("\uFEFF") ? text.substring(1) : text;
+        for (String rawLine : body.split("\\R")) {
             String line = rawLine.replaceFirst("#.*", "").strip();
             int colon = line.indexOf(':');
             if (colon < 0) {
@@ -47,7 +49,8 @@ record RobotsTxt(List<Rule> rules) {
                     agents = new ArrayList<>();
                     inRules = false;
                 }
-                String agent = value.toLowerCase(Locale.ROOT);
+                // "Tacho/0.1" names the same robot as "tacho".
+                String agent = value.split("/", 2)[0].strip().toLowerCase(Locale.ROOT);
                 agents.add(agent);
                 groups.computeIfAbsent(agent, a -> new ArrayList<>());
             } else if (key.equals("allow") || key.equals("disallow")) {

@@ -1,7 +1,7 @@
 package io.github.hvieira512.tacho.readers;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.IOException;
 import java.net.URISyntaxException;
@@ -14,11 +14,12 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Recorded feeds keep only their structure: no email addresses, no real descriptions. */
+/** Recorded feeds keep only their structure: no email addresses, every description replaced with the filler. */
 class RecordingsTest {
 
     private static final Pattern EMAIL = Pattern.compile("[\\w.+-]+@[\\w-]+\\.[\\w.-]+");
-    private static final int MAX_CONTENT_LENGTH = 200;
+    // Greenhouse escapes its HTML, so the filler is stored escaped too.
+    private static final String FILLER = "&lt;p&gt;Filler text for tests.&lt;/p&gt;";
 
     @Test
     void recordingsHoldNoEmailAddressesOrLongTexts() throws IOException, URISyntaxException {
@@ -32,9 +33,7 @@ class RecordingsTest {
             String text = Files.readString(recording);
             assertFalse(EMAIL.matcher(text).find(), recording + " contains an email address");
             for (JsonNode job : JsonMapper.builder().build().readTree(text).path("jobs")) {
-                assertTrue(
-                        job.path("content").asString("").length() <= MAX_CONTENT_LENGTH,
-                        recording + " has a description longer than " + MAX_CONTENT_LENGTH + " characters");
+                assertEquals(FILLER, job.path("content").asString(), recording + " has a description that isn't the filler");
             }
         }
     }

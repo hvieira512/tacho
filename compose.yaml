@@ -147,7 +147,7 @@ services:
       SPRING_DATASOURCE_USERNAME: tacho_alerts
       SPRING_DATASOURCE_PASSWORD: ${ALERTS_DB_PASSWORD}
       KAFKA_BOOTSTRAP_SERVERS: kafka:19092
-      # Generated with `cd web && npm run vapid-keys >> ../.env`; the program refuses to start without them.
+      # Made once with `cd web && npm run vapid-keys >> ../.env`; the program refuses to start without them.
       VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY}
       VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY}
     depends_on: *ready

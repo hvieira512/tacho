@@ -37,7 +37,7 @@ It logs the row count of each table when they match. The live tables are never t
 
 The alerts program reads `job.events` with its own saved positions (`me.alert_offset`), waits for the projector to pass each event, and holds the jobs that match the profile in `me.alert_pending`. Held alerts go out as one push per merge window, never during quiet hours (Europe/Lisbon). Every push is recorded in `me.alert_sent` by event id before it goes out, so a restart never pushes twice. The phone turns alerts on from the web app (see `web/README.md`).
 
-To reset it, so it starts again from the newest event and never pushes old ones:
+It stops, rather than guess, if a job it should alert on isn't in `read` (`docker compose logs alerts` says which). No program has a restart policy: fix the cause and `docker compose --profile app start alerts`. To reset it, so it starts again from the newest event and never pushes old ones:
 
 ```sh
 docker compose --profile app stop alerts
@@ -47,4 +47,4 @@ docker compose --profile app start alerts
 
 ## The end-to-end test
 
-`./mvnw -Pe2e verify -pl e2e -am -Dtest=EndToEndTest -Dsurefire.failIfNoSpecifiedTests=false` starts Kafka and PostgreSQL in containers and all four programs in one JVM, adds a job to a fake Greenhouse board and prints how long it took to reach `GET /api/jobs`. It also drives a job through posted, changed, closed and reopened, rebuilds the read model from events and asserts it matches the live tables. It is left out of the plain `./mvnw verify`.
+`./mvnw -Pe2e verify -pl e2e -am -Dtest=EndToEndTest -Dsurefire.failIfNoSpecifiedTests=false` starts Kafka and PostgreSQL in containers and the poller, detector, projector and API in one JVM (the alerts program has its own test, `AlertsTest`, until PR 19 adds it here), adds a job to a fake Greenhouse board and prints how long it took to reach `GET /api/jobs`. It also drives a job through posted, changed, closed and reopened, rebuilds the read model from events and asserts it matches the live tables. It is left out of the plain `./mvnw verify`.

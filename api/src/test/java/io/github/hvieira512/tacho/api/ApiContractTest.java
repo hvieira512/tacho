@@ -15,6 +15,8 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.file.Path;
 import java.sql.SQLException;
+import java.time.Instant;
+import java.time.OffsetDateTime;
 import java.util.List;
 import java.util.Map;
 import org.flywaydb.core.Flyway;
@@ -274,13 +276,14 @@ class ApiContractTest {
         insertEvent("greenhouse:soficonv:1", 1, "job.discovered", "2026-12-26T09:00:00Z", "discovered");
         insertEvent("greenhouse:soficonv:1", 2, "job.changed", "2026-12-29T09:00:00Z", "title changed");
         insertEvent("greenhouse:riskified:2", 1, "job.posted", "2026-12-27T09:00:00Z", "posted");
+        // Recorded last, for a job that doesn't match: the cursor still covers it.
+        insertEvent("greenhouse:soficonv:3", 3, "job.reopened", "2026-12-28T12:00:00Z", "reopened");
 
         JsonNode body = getJson("/api/today");
 
         assertEquals(List.of(), validate(body, TODAY_SCHEMA));
         assertTrue(body.get("since").isNull());
-        // The newest event of all, though "Closed Role" doesn't match: the cursor covers everything read.
-        assertEquals("2026-12-29T09:00:00Z", body.get("until").asString());
+        assertEquals(recordedAt("greenhouse:soficonv:3", 3), Instant.parse(body.get("until").asString()));
         assertEquals(List.of("title changed", "posted"),
                 body.get("entries").valueStream().map(entry -> entry.get("summary").asString()).toList());
         JsonNode changed = body.get("entries").get(0);
@@ -294,25 +297,28 @@ class ApiContractTest {
     void seen_moves_today_past_what_was_shown_and_a_later_event_still_shows() throws Exception {
         insertEvent("greenhouse:riskified:2", 1, "job.posted", "2026-12-27T09:00:00Z", "posted");
         String until = getJson("/api/today").get("until").asString();
-        // Arrives after the GET, before the POST: it must not be skipped.
-        insertEvent("greenhouse:riskified:2", 2, "job.changed", "2026-12-29T09:00:00Z", "title changed");
+        // Written after the GET, before the POST, though detected earlier than anything shown: it must not be skipped.
+        insertEvent("greenhouse:riskified:2", 2, "job.changed", "2026-12-20T09:00:00Z", "title changed");
 
         assertEquals(204, post("/api/today/seen", "{\"until\":\"" + until + "\"}").statusCode());
 
         JsonNode body = getJson("/api/today");
         assertEquals(List.of(), validate(body, TODAY_SCHEMA));
-        assertEquals("2026-12-28T10:00:00Z", body.get("since").asString());
+        assertEquals(until, body.get("since").asString());
         assertEquals(List.of("title changed"),
                 body.get("entries").valueStream().map(entry -> entry.get("summary").asString()).toList());
     }
 
     @Test
     void seen_never_moves_back_nor_past_the_newest_event() throws Exception {
-        assertEquals(204, post("/api/today/seen", "{\"until\":\"2030-01-01T00:00:00Z\"}").statusCode());
-        assertEquals("2026-12-28T10:00:00Z", getJson("/api/today").get("since").asString());
+        Instant newest = owner.queryForObject("select max(recorded_at) from read.job_event", OffsetDateTime.class)
+                .toInstant();
+
+        assertEquals(204, post("/api/today/seen", "{\"until\":\"2999-01-01T00:00:00Z\"}").statusCode());
+        assertEquals(newest, Instant.parse(getJson("/api/today").get("since").asString()));
 
         assertEquals(204, post("/api/today/seen", "{\"until\":\"2026-12-01T00:00:00Z\"}").statusCode());
-        assertEquals("2026-12-28T10:00:00Z", getJson("/api/today").get("since").asString());
+        assertEquals(newest, Instant.parse(getJson("/api/today").get("since").asString()));
     }
 
     @Test
@@ -421,8 +427,16 @@ class ApiContractTest {
                 """, jobId, title, jobId, locations, postedAt, postedAt, status, boardId);
     }
 
+    private Instant recordedAt(String jobId, int version) {
+        return owner.queryForObject("select recorded_at from read.job_event where job_id = ? and version = ?",
+                OffsetDateTime.class, jobId, version).toInstant();
+    }
+
     private void insertEvent(String jobId, int version, String type, String detectedAt, String summary) {
-        owner.update("insert into read.job_event values (?, ?, ?, ?::timestamptz, ?)",
+        owner.update("""
+                insert into read.job_event (job_id, version, type, detected_at, summary)
+                values (?, ?, ?, ?::timestamptz, ?)
+                """,
                 jobId, version, type, detectedAt, summary);
     }
 }

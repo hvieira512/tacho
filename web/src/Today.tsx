@@ -1,24 +1,26 @@
 import { useEffect, useState } from 'react'
-import type { components } from './api'
-import { dayAndTime, facts, getJson, jobHref } from './shared'
-
-type Today = components['schemas']['Today']
+import { dayAndTime, facts, getJson, jobHref, lastToday, type Today } from './shared'
 
 type State =
   | { status: 'loading' }
   | { status: 'error' }
-  | { status: 'loaded'; today: Today }
+  // fresh: fetched by this showing, so it still has to be marked seen.
+  | { status: 'loaded'; today: Today; fresh: boolean }
 
 /** Matching jobs' news since the last visit. Showing it is the visit: the cursor moves once the list is on screen. */
 export default function TodayScreen() {
-  const [state, setState] = useState<State>({ status: 'loading' })
+  const [state, setState] = useState<State>(() =>
+    lastToday.value === null ? { status: 'loading' } : { status: 'loaded', today: lastToday.value, fresh: false },
+  )
 
   useEffect(() => {
+    if (lastToday.value !== null) return
     const controller = new AbortController()
     getJson('/api/today', controller.signal)
       .then((today) => {
         if (!Array.isArray((today as Today | null)?.entries)) throw new Error('GET /api/today: not a Today')
-        setState({ status: 'loaded', today: today as Today })
+        lastToday.value = today as Today
+        setState({ status: 'loaded', today: today as Today, fresh: true })
       })
       .catch((error: unknown) => {
         if (controller.signal.aborted) return
@@ -30,7 +32,7 @@ export default function TodayScreen() {
 
   // After the render that showed the list. It sends the `until` the server gave, not now, so an event that
   // arrived while the list was open still shows next time. If this fails, the same news shows again: harmless.
-  const until = state.status === 'loaded' ? state.today.until : null
+  const until = state.status === 'loaded' && state.fresh ? state.today.until : null
   const since = state.status === 'loaded' ? state.today.since : null
   useEffect(() => {
     if (until === null || until === since) return

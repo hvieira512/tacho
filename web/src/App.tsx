@@ -49,12 +49,15 @@ const screens: Record<string, ComponentType> = {
 export default function App() {
   const hash = useSyncExternalStore(onHashChange, () => window.location.hash)
   const jobId = jobIdFrom(hash)
-  const Screen = Object.hasOwn(screens, hash) ? screens[hash] : JobList
+  const known = Object.hasOwn(screens, hash)
+  const Screen = known ? screens[hash] : JobList
+  // A job page is no tab; any address no other view claims is the job list.
+  const current = jobId !== null ? null : hash === '' ? '#/today' : known ? hash : '#/'
   return (
     <>
       {/* key: a different job is a fresh page, not the previous one's state. */}
       {jobId === null ? <Screen /> : <JobPage key={jobId} jobId={jobId} />}
-      <BottomBar hash={hash} />
+      <BottomBar current={current} />
     </>
   )
 }
@@ -66,9 +69,7 @@ const tabs = [
   { href: '#/settings', label: 'Settings' },
 ]
 
-function BottomBar({ hash }: { hash: string }) {
-  // '' is the bare address the app opens on: Today.
-  const current = hash === '' ? '#/today' : hash
+function BottomBar({ current }: { current: string | null }) {
   return (
     <nav className="bottom-bar" aria-label="Screens">
       {tabs.map((tab) => (

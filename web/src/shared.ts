@@ -1,6 +1,13 @@
 import type { components } from './api'
 
 export type Profile = components['schemas']['Profile']
+export type Today = components['schemas']['Today']
+
+/**
+ * The last Today shown, kept for the life of the page: coming back from a job must not find it empty, since the
+ * first showing already marked it seen. A page reload starts over and fetches.
+ */
+export const lastToday: { value: Today | null } = { value: null }
 type JobFacts = components['schemas']['JobFacts']
 
 export const day = new Intl.DateTimeFormat('pt-PT', {

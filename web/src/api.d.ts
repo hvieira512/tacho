@@ -119,7 +119,7 @@ export interface components {
             since: string | null;
             /**
              * Format: date-time
-             * @description The newest event Tacho had when this list was read, matching or not, or `since` if there is none. Send it to /api/today/seen once the list was shown, so an event arriving meanwhile shows next time.
+             * @description When the newest event Tacho had at this read was recorded, matching or not, or `since` if there is none. Send it to /api/today/seen once the list was shown, so an event arriving meanwhile shows next time.
              */
             until: string | null;
             entries: components["schemas"]["TodayEntry"][];
@@ -360,7 +360,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Posted, changed, closed and reopened events of jobs that match the profile now, detected after `since` and up to `until`, newest first, at most 100. Discovered jobs never show here. */
+            /** @description Posted, changed, closed and reopened events of jobs that match the profile now, recorded after `since` and up to `until`, newest detected first, at most 100. Discovered jobs never show here. */
             200: {
                 headers: {
                     [name: string]: unknown;

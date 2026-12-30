@@ -84,8 +84,8 @@ paths:
       responses:
         "200":
           description: >-
-            Posted, changed, closed and reopened events of jobs that match the profile now, detected after `since` and
-            up to `until`, newest first, at most 100. Discovered jobs never show here.
+            Posted, changed, closed and reopened events of jobs that match the profile now, recorded after `since` and
+            up to `until`, newest detected first, at most 100. Discovered jobs never show here.
           content:
             application/json:
               schema:
@@ -142,8 +142,8 @@ components:
           type: [string, "null"]
           format: date-time
           description: >-
-            The newest event Tacho had when this list was read, matching or not, or `since` if there is none. Send it
-            to /api/today/seen once the list was shown, so an event arriving meanwhile shows next time.
+            When the newest event Tacho had at this read was recorded, matching or not, or `since` if there is none.
+            Send it to /api/today/seen once the list was shown, so an event arriving meanwhile shows next time.
         entries:
           type: array
           maxItems: 100

@@ -66,7 +66,7 @@ export default function Settings() {
         })
         setLoads((n) => n + 1)
       } else {
-        setMessage({ kind: 'alert', text: "Couldn't save: the server refused these settings. Each list takes at most 100 lines." })
+        setMessage({ kind: 'alert', text: "Couldn't save: the server refused these settings." })
       }
     } catch (error) {
       console.error(error)

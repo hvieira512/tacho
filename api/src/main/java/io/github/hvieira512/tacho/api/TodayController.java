@@ -30,7 +30,7 @@ class TodayController {
 
     /**
      * @param since null before the first visit
-     * @param until the newest event when this was read, matching or not; the cursor the client sends back
+     * @param until when the newest event row was recorded, matching or not; the cursor the client sends back
      */
     record Today(Instant since, Instant until, List<Entry> entries) {}
 
@@ -54,7 +54,7 @@ class TodayController {
     Today today() {
         record Cursor(Instant since, Instant newest) {}
         Cursor cursor = db.sql("""
-                        select last_visit_at, (select max(detected_at) from read.job_event) as newest from me.profile
+                        select last_visit_at, (select max(recorded_at) from read.job_event) as newest from me.profile
                         """)
                 .query((rs, row) -> new Cursor(JobsController.instant(rs, "last_visit_at"),
                         JobsController.instant(rs, "newest")))
@@ -68,7 +68,7 @@ class TodayController {
                         join read.job j on j.job_id = e.job_id
                         join ref.company c on c.id = j.company_id
                         where e.type in ('job.posted', 'job.changed', 'job.closed', 'job.reopened')
-                          and e.detected_at > coalesce(?::timestamptz, '-infinity')
+                          and e.recorded_at > coalesce(?::timestamptz, '-infinity')
                         order by e.detected_at desc, e.job_id, e.version desc
                         """)
                 .param(since == null ? null : since.atOffset(ZoneOffset.UTC))
@@ -86,16 +86,15 @@ class TodayController {
      * between the GET and this call is newer than that cursor, so it shows next time. Never moves back (another
      * tab may have seen more), and never past the newest event Tacho has, so a wrong clock can't hide the future.
      */
-    // ponytail: the cursor is detection time, not commit order. An event detected before {@code until} but written
-    // by the projector after the GET (one partition lagging another) is skipped. Rare with one projector a few
-    // seconds behind; a commit-ordered sequence on read.job_event fixes it if it ever shows.
+    // The cursor is recorded_at, when the projector wrote the row, not detected_at: one board's events can arrive
+    // out of order across partitions, so a row written after the GET may have been detected long before.
     @PostMapping("/api/today/seen")
     ResponseEntity<Void> seen(@RequestBody Seen seen) {
         OffsetDateTime until = seen.until().atOffset(ZoneOffset.UTC);
         db.sql("""
                         update me.profile
                         set last_visit_at = least(?::timestamptz, e.newest)
-                        from (select max(detected_at) as newest from read.job_event) e
+                        from (select max(recorded_at) as newest from read.job_event) e
                         where e.newest is not null
                           and (last_visit_at is null or last_visit_at < least(?::timestamptz, e.newest))
                         """)

@@ -2,6 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { components } from './api'
 import App from './App'
+import { lastToday } from './shared'
 
 type Profile = components['schemas']['Profile']
 
@@ -11,6 +12,8 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
+  // As a page reload would.
+  lastToday.value = null
   vi.unstubAllGlobals()
   window.location.hash = ''
 })
@@ -99,6 +102,45 @@ test('Today lists the news since the last visit, then marks it seen up to the un
   await waitFor(() => expect(sent(fetch, 'POST /api/today/seen')).toEqual([{ until: '2026-12-30T10:00:00Z' }]))
 })
 
+test('coming back to Today from a job shows the same list again, without fetching or marking seen twice', async () => {
+  const today = {
+    since: null,
+    until: '2026-12-30T10:00:00Z',
+    entries: [
+      {
+        jobId: 'example:example-co:1',
+        title: 'Backend Engineer (fake job)',
+        companyName: 'Example Co',
+        url: 'https://example.com/jobs/1',
+        locations: [],
+        workMode: 'remote',
+        postedAt: '2026-12-28T09:30:00Z',
+        type: 'job.posted',
+        at: '2026-12-30T09:15:00Z',
+        summary: 'posted',
+      },
+    ],
+  }
+  const fetch = serve({
+    'GET /api/today': [Response.json(today)],
+    'POST /api/today/seen': [new Response(null, { status: 204 })],
+    'GET /api/jobs/example%3Aexample-co%3A1': [new Response(null, { status: 404 })],
+  })
+  open('#/today')
+  await screen.findByRole('link', { name: 'Backend Engineer (fake job)' })
+  await waitFor(() => expect(sent(fetch, 'POST /api/today/seen')).toHaveLength(1))
+
+  window.location.hash = '#/jobs/example%3Aexample-co%3A1'
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+  await screen.findByRole('heading', { name: 'Job not found' })
+  window.location.hash = '#/today'
+  window.dispatchEvent(new HashChangeEvent('hashchange'))
+
+  expect(await screen.findByRole('link', { name: 'Backend Engineer (fake job)' })).toBeTruthy()
+  expect(fetch.mock.calls.filter(([path]) => path === '/api/today')).toHaveLength(1)
+  expect(sent(fetch, 'POST /api/today/seen')).toHaveLength(1)
+})
+
 test('Today with nothing new says so, and has nothing to mark seen', async () => {
   const fetch = serve({
     'GET /api/today': [Response.json({ since: '2026-12-30T10:00:00Z', until: '2026-12-30T10:00:00Z', entries: [] })],
@@ -116,6 +158,14 @@ test('Today shows an error when the API fails, and marks nothing seen', async ()
 
   expect(await screen.findByRole('alert')).toBeTruthy()
   expect(sent(fetch, 'POST /api/today/seen')).toEqual([])
+})
+
+test('an unknown address is the job list, with Jobs marked current', async () => {
+  serve({ 'GET /api/jobs?match=true': [Response.json([])] })
+  open('#/nowhere')
+
+  expect(await screen.findByText('No matching jobs right now.')).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'Jobs' }).getAttribute('aria-current')).toBe('page')
 })
 
 test('#/ is the job list', async () => {
@@ -220,5 +270,5 @@ test('Settings says why when the server refuses the profile', async () => {
 
   fireEvent.click(await screen.findByRole('button', { name: 'Save' }))
 
-  expect((await screen.findByRole('alert')).textContent).toContain('at most 100 lines')
+  expect((await screen.findByRole('alert')).textContent).toBe("Couldn't save: the server refused these settings.")
 })

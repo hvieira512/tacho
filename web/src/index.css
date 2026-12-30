@@ -1,0 +1,53 @@
+:root {
+  color-scheme: light dark;
+  --text: #1f1f24;
+  --muted: #5c5c66;
+  --bg: #fdfdfc;
+  --border: #e2e2e6;
+  --link: #1a4fb8;
+  font: 16px/1.5 system-ui, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text);
+  background: var(--bg);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --text: #ececf0;
+    --muted: #a3a3ad;
+    --bg: #17171b;
+    --border: #2f2f36;
+    --link: #8fb4ff;
+  }
+}
+
+body {
+  margin: 0;
+}
+
+main {
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 2rem 1rem;
+}
+
+.jobs {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.jobs li {
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.jobs a {
+  color: var(--link);
+  font-weight: 600;
+  font-size: 1.1rem;
+}
+
+.jobs p {
+  margin: 0.25rem 0 0;
+  color: var(--muted);
+}

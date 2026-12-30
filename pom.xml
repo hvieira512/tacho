@@ -14,6 +14,7 @@
         <module>domain</module>
         <module>persistence</module>
         <module>projector</module>
+        <module>api</module>
     </modules>
 
     <properties>

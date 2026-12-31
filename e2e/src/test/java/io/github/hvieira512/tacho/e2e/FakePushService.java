@@ -61,6 +61,7 @@ final class FakePushService implements AutoCloseable {
     private final ProxySelector previousProxySelector = ProxySelector.getDefault();
     private final SSLContext previousSslContext;
     /** True until a CONNECT arrives: MockWebServer asks before reading a connection's first request. */
+    // ponytail: one connection at a time; two opening at once would share this flag. Track per socket if that changes.
     private volatile boolean expectingConnect = true;
 
     FakePushService() throws Exception {

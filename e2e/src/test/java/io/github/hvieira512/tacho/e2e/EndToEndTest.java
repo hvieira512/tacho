@@ -93,7 +93,7 @@ class EndToEndTest {
     /** When the board first answered with the new job in its list, i.e. when a poller read could pick it up. */
     private static final AtomicLong FIRST_SERVED_NEW_JOB = new AtomicLong();
     private static final long NEW_JOB_ID = 4000000002L;
-    /** The profile's only title keyword: the other tests' jobs never match, so only this test's job alerts. */
+    /** The profile's only title keyword. No other test's job has it, so only this test's job alerts. */
     private static final String ALERT_KEYWORD = "kotlin";
     private static final Duration MERGE_WINDOW = Duration.ofMinutes(1);
     private static final Base64.Encoder B64 = Base64.getUrlEncoder().withoutPadding();
@@ -196,14 +196,20 @@ class EndToEndTest {
 
     @AfterAll
     static void stopEverything() throws Exception {
-        APPS.reversed().forEach(ConfigurableApplicationContext::close);
-        // Interrupting its poll ends the loop, and main then closes the projector's context.
-        projector.interrupt();
-        projector.join(Duration.ofSeconds(10));
-        alerts.interrupt();
-        alerts.join(Duration.ofSeconds(10));
-        GREENHOUSE.close();
-        pushService.close();
+        // First, so the JVM-wide proxy and TLS defaults are put back even if a later step fails.
+        if (pushService != null) pushService.close();
+        try {
+            APPS.reversed().forEach(ConfigurableApplicationContext::close);
+        } finally {
+            // Interrupting its poll ends the loop, and main then closes the program's context.
+            for (Thread thread : new Thread[] {projector, alerts}) {
+                if (thread != null) {
+                    thread.interrupt();
+                    thread.join(Duration.ofSeconds(10));
+                }
+            }
+            GREENHOUSE.close();
+        }
     }
 
     @Test
@@ -296,7 +302,14 @@ class EndToEndTest {
         assertEquals("Newest: Kotlin Engineer", payload.get("body").asString());
         assertEquals("/", payload.get("url").asString());
 
-        // Nothing else comes: not the other job, not the same one again, within another whole merge window.
+        // The projector has passed the other job's events (the API lists it); once the alerts have too, its silence
+        // is a decision, not a delay.
+        awaitCount("""
+                select count(*) from read.consumer_offset p join me.alert_offset a using (topic, partition)
+                where p.topic = 'job.events' and a.next_offset < p.next_offset""", 0, BOUND);
+        assertEquals(boards, count("select count(*) from me.alert_sent"));
+        assertEquals(0, count("select count(*) from me.alert_pending"));
+        // And the same push doesn't come again within another whole merge window.
         Thread.sleep(MERGE_WINDOW.plusSeconds(5));
         assertEquals(List.of(push), pushService.requests.stream()
                 .skip(before).filter(r -> !r.getMethod().equals("CONNECT")).toList());
